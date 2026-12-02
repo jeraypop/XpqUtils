@@ -3,8 +3,10 @@ package com.google.android.accessibility.ext.shell
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * 内置 ADB（不依赖 Shizuku）的对外入口。
@@ -288,26 +290,73 @@ object XpqAdbShell {
     fun isConnected(): Boolean = bridge?.isConnected() == true
 
     /**
-     * 供库内通道调用：已连接直接返回 true；否则在节流窗口外尝试一次自动重连
+     * 供库内通道调用：已连接直接返回 true；否则尝试一次自动重连
      * （进程重启后 [bridge] 会丢，但配对/端口已持久化，可静默重连）。
      *
-     * 节流是必须的：无线调试没开时 [connect] 会走 mDNS（最长 5s）再失败，
-     * 否则每条命令都要付这份代价。阻塞，需在子线程调用。
+     * **单飞 + 等结果**：另一个线程正在建连时，本方法会等它出结果，而不是直接返回 false。
+     * 这是必须的 —— 进程启动时 [LibCtxProvider] 的 `autoConnect` 与宿主
+     * `Application.onCreate` 里 `applyEngineMode(UIAUTOMATION)` 会同时进来：
+     * 后者若在这里被当成「连不上」，`connectUiAutomation` 会立刻判失败并**放弃**
+     * （没有重试），UiAutomation 就永远不注册；而前一个线程其实已经把通道连上了，
+     * 表现为「shell 能用、节点操作全失效、主界面图标一直是 ×」。
+     *
+     * 节流只对**失败的尝试**生效：无线调试没开时 [connect] 会走 mDNS（最长 5s）再失败，
+     * 不节流则每条 shell 命令都要重付这份代价。阻塞，需在子线程调用。
      */
     @JvmStatic
     fun ensureConnected(context: Context): Boolean {
         if (isConnected()) return true
-        val now = SystemClock.elapsedRealtime()
-        val prev = autoConnectAt.get()
-        if (now - prev < AUTO_CONNECT_INTERVAL_MS) return false
-        // CAS 失败说明别的线程正在重连，本次直接当不可用，避免并发建连
-        if (!autoConnectAt.compareAndSet(prev, now)) return false
-        return connect(context)
+
+        connectLock.lock()
+        try {
+            if (isConnected()) return true
+            if (connecting) {
+                // 等正在建连的那个线程：拿不到结果也最多等到 CONNECT_WAIT_MS
+                var nanos = TimeUnit.MILLISECONDS.toNanos(CONNECT_WAIT_MS)
+                while (connecting && nanos > 0) {
+                    nanos = connectDone.awaitNanos(nanos)
+                }
+                return isConnected()
+            }
+            if (SystemClock.elapsedRealtime() - lastFailAt.get() < AUTO_CONNECT_INTERVAL_MS) return false
+            connecting = true
+        } finally {
+            connectLock.unlock()
+        }
+
+        val ok = try {
+            connect(context)
+        } catch (t: Throwable) {
+            lastError = "连接异常：${t.javaClass.simpleName}: ${t.message}"
+            false
+        } finally {
+            connectLock.lock()
+            try {
+                connecting = false
+                connectDone.signalAll()
+            } finally {
+                connectLock.unlock()
+            }
+        }
+        if (!ok) lastFailAt.set(SystemClock.elapsedRealtime())
+        return ok
     }
 
-    /** 自动重连最小间隔。 */
+    /** 自动重连最小间隔（只在上一次**真正失败**后计时）。 */
     private const val AUTO_CONNECT_INTERVAL_MS = 15_000L
-    private val autoConnectAt = AtomicLong(0L)
+
+    /** 等待「另一个线程正在建连」的上限，需覆盖 mDNS(≤5s) + 多次连接尝试。 */
+    private const val CONNECT_WAIT_MS = 12_000L
+
+    /** 最近一次失败的时间；成功不参与节流。 */
+    private val lastFailAt = AtomicLong(0L)
+
+    /** 串行化建连：保证同一时刻只有一个线程在 connect。 */
+    private val connectLock = ReentrantLock()
+    private val connectDone = connectLock.newCondition()
+
+    @Volatile
+    private var connecting = false
 
     /** 已连接的内置 ADB 通道；没连上返回 null。供库内其它通道（如 shell 命令）复用。 */
     internal fun connectedBridge(): ShellBridge? = bridge?.takeIf { it.isConnected() }

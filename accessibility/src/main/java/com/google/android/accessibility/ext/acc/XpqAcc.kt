@@ -1368,37 +1368,228 @@ object XpqAcc {
                 android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0
             ) == 1
         }.getOrDefault(false)
-        // 配对：挂浮窗 + 跳设置（系统配对弹窗一离开设置就结束配对服务，必须先挂好浮窗）
+        // 配对：两种填码方式 —— 通知栏（兼容性好）/ 悬浮窗（部分 ROM 上会被设置页挡住）。
+        // 系统配对弹窗一离开设置就结束配对服务，所以必须先把填码入口准备好，再跳设置。
         fun startPairingFlow() {
             if (XpqAdbShell.isConnected()) {
                 AliveUtils.toast(msg = "已配对并连接，不用重复配对")
                 return
             }
-            if (!android.provider.Settings.canDrawOverlays(activity)) {
-                AliveUtils.toast(msg = "请先允许「显示在其他应用上层」，再回来点一次")
-                runCatching {
-                    activity.startActivity(
-                        Intent(
-                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${activity.packageName}")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val canOverlay = com.google.android.accessibility.ext.utils.safecheck
+                .OverlayPermissionHelper.canDrawOverlays(activity)
+            val canNotify = com.google.android.accessibility.ext.shell.AdbPairingService
+                .canNotify(activity)
+
+            fun goPairSettings() {
+                if (devOptionsEnabled) {
+                    openWirelessDebuggingSettings()
+                } else {
+                    AliveUtils.toast(msg = "请先在「关于手机」里连点版本号 7 次开启开发者选项，再回来点一次")
+                    openSystemSettings(
+                        android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS,
+                        android.provider.Settings.ACTION_SETTINGS
                     )
                 }
-                return
             }
-            if (!com.google.android.accessibility.ext.shell.AdbPairOverlay.show(activity)) {
-                AliveUtils.toast(msg = "配对码浮窗打开失败，请检查悬浮窗权限")
-                return
+            // 通知权限：33+ 是运行时权限，直接弹系统授权框；更低版本通知默认就是开的，
+            // 被关掉只能是用户手动关的，只能跳到应用的通知设置页。
+            fun requestNotifyThen(onGranted: () -> Unit) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    AliveUtils.toast(msg = "请打开本应用的通知开关，再回来点一次「开始配对」")
+                    runCatching {
+                        activity.startActivity(
+                            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(
+                                    android.provider.Settings.EXTRA_APP_PACKAGE,
+                                    activity.packageName
+                                )
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                    return
+                }
+                val perm = "android.permission.POST_NOTIFICATIONS"
+                if (activity.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) {
+                    onGranted()
+                    return
+                }
+                AliveUtils.toast(msg = "请允许「通知」权限，开启后会自动继续")
+                runCatching { activity.requestPermissions(arrayOf(perm), 0x5051) }
+                // 宿主 Activity 不是我们的，收不到 onRequestPermissionsResult ⇒ 轮询等它变成允许；
+                // 用户点了「不允许」时系统会立刻回调，这里靠超时收尾（20s），不会一直挂着。
+                val handler = Handler(Looper.getMainLooper())
+                val deadline = android.os.SystemClock.uptimeMillis() + 20_000L
+                handler.postDelayed(object : Runnable {
+                    override fun run() {
+                        if (com.google.android.accessibility.ext.shell.AdbPairingService
+                                .canNotify(activity)
+                        ) {
+                            onGranted()
+                            return
+                        }
+                        if (android.os.SystemClock.uptimeMillis() > deadline) {
+                            AliveUtils.toast(msg = "没有拿到通知权限，配对通知发不出来")
+                            return
+                        }
+                        handler.postDelayed(this, 500L)
+                    }
+                }, 500L)
             }
-            if (devOptionsEnabled) {
-                openWirelessDebuggingSettings()
-            } else {
-                AliveUtils.toast(msg = "请先在「关于手机」里连点版本号 7 次开启开发者选项，再回来点一次")
-                openSystemSettings(
-                    android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS,
-                    android.provider.Settings.ACTION_SETTINGS
-                )
+
+            // 悬浮窗是 appops 特殊权限，**没有**运行时授权框：shell 可用就后台直接开，
+            // 否则只能跳系统授权页让用户自己勾（回来后要再点一次「开始配对」）。
+            fun requestOverlayThen(onGranted: () -> Unit) {
+                AliveUtils.toast(msg = "正在申请悬浮窗权限…")
+                Thread {
+                    val r = com.google.android.accessibility.ext.utils.safecheck
+                        .OverlayPermissionHelper.enableOverlayPermission(activity)
+                    Handler(Looper.getMainLooper()).post {
+                        if (r.success) {
+                            onGranted()
+                            return@post
+                        }
+                        AliveUtils.toast(msg = "请打开「显示在其他应用上层」，再回来点一次「开始配对」")
+                        runCatching {
+                            activity.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${activity.packageName}")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                }.apply { isDaemon = true }.start()
             }
+
+            // 通知栏输入：下拉通知栏时设置页仍在运行，配对服务不会被打断，也不受悬浮窗限制
+            fun pairByNotice() {
+                if (!com.google.android.accessibility.ext.shell.AdbPairingService
+                        .canNotify(activity)
+                ) {
+                    requestNotifyThen { pairByNotice() }
+                    return
+                }
+                com.google.android.accessibility.ext.shell.AdbPairingService.start(activity)
+                goPairSettings()
+            }
+            // 悬浮窗输入：个别 ROM 会把浮窗从设置页上挡掉，开不出来就自动退回通知栏
+            fun pairByOverlay() {
+                if (!com.google.android.accessibility.ext.utils.safecheck
+                        .OverlayPermissionHelper.canDrawOverlays(activity)
+                ) {
+                    requestOverlayThen { pairByOverlay() }
+                    return
+                }
+                if (!com.google.android.accessibility.ext.shell.AdbPairOverlay.show(activity)) {
+                    AliveUtils.toast(msg = "浮窗打不开，改用通知栏输入配对码")
+                    pairByNotice()
+                    return
+                }
+                goPairSettings()
+            }
+
+            // 示意图 + 一句提醒：系统「与设备配对」弹窗一关，配对就失效。
+            // 放在列表**第一行**而不是 setView —— setView 的自定义内容会被排到列表下方，提醒就跑到选项后面了。
+            val guideRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                val dp = resources.displayMetrics.density
+                setPadding((24 * dp).toInt(), (8 * dp).toInt(), (24 * dp).toInt(), (16 * dp).toInt())
+                // 自己按原图比例算高度：交给 adjustViewBounds 会被对话框压扁，底部那行 IP 被裁掉
+                addView(object : android.widget.ImageView(activity) {
+                    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                        val w = View.MeasureSpec.getSize(widthSpec)
+                        val d = drawable
+                        val ratio = if (d != null && d.intrinsicWidth > 0) {
+                            d.intrinsicHeight.toFloat() / d.intrinsicWidth
+                        } else {
+                            0f
+                        }
+                        setMeasuredDimension(w, (w * ratio).toInt())
+                    }
+                }.apply {
+                    setImageResource(R.drawable.xpq_adb_pair_guide)
+                    scaleType = android.widget.ImageView.ScaleType.FIT_XY
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                })
+                addView(TextView(activity).apply {
+                    text = "不管选哪种方式，输入配对码时这个界面都不能关闭"
+                    textSize = 13f
+                    setTextColor(0xFF5B5B5B.toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (8 * dp).toInt() }
+                })
+            }
+
+            // 无论权限状态如何都先把选择权交给用户：缺权限的那条路在选中后才去申请
+            // 用主标题 + 灰色说明的两行式条目：说明塞进括号里会挤成一坨，两行更好扫读
+            val optionTitles = arrayOf("1.通知栏", "2.悬浮窗")
+            val optionHints = arrayOf(
+                if (canNotify) "更通用，部分机型（比如小米,需要2选1:a.长按这条通知才会显示输入框; b.把通知样式改成原生)"
+                else "需先允许本应用发送通知",
+                if (canOverlay) "更直观，但部分机型上浮窗盖不到设置页上方(也就是此方式行不通)"
+                else "需先授权悬浮窗"
+            )
+            // position 0 = 示意图行（不可点），1/2 = 通知栏 / 悬浮窗
+            val adapter = object : android.widget.BaseAdapter() {
+                override fun getCount(): Int = 3
+                override fun getItem(position: Int): Any = position
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun isEnabled(position: Int): Boolean = position != 0
+                override fun getView(
+                    position: Int,
+                    convertView: View?,
+                    parent: android.view.ViewGroup?
+                ): View {
+                    if (position == 0) return guideRow
+                    val idx = position - 1
+                    val ctx = parent?.context ?: activity
+                    val dp = ctx.resources.displayMetrics.density
+                    val row = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding((24 * dp).toInt(), (14 * dp).toInt(), (24 * dp).toInt(), (14 * dp).toInt())
+                    }
+                    row.addView(TextView(ctx).apply {
+                        text = optionTitles[idx]
+                        textSize = 16f
+                        setTextColor(0xFF212121.toInt())
+                    })
+                    row.addView(TextView(ctx).apply {
+                        text = optionHints[idx]
+                        textSize = 13f
+                        setTextColor(0xFF757575.toInt())
+                        layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { topMargin = (4 * dp).toInt() }
+                    })
+                    return row
+                }
+            }
+            val picker = AlertDialog.Builder(
+                activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+            )
+                .setTitle("在哪里输入配对码")
+                .setAdapter(adapter) { dialog, which ->
+                    dialog.dismiss()
+                    when (which) {
+                        1 -> pairByNotice()
+                        2 -> pairByOverlay()
+                    }
+                }
+                .setNegativeButton("取消", null)
+                .create()
+            picker.setOnShowListener {
+                runCatching {
+                    picker.getButton(AlertDialog.BUTTON_NEGATIVE)
+                        ?.setTextColor(0xFF212121.toInt())
+                }
+            }
+            picker.show()
         }
 
         // 高级设置：对齐 Shizuku 的设置页（自启动 / Watchdog / TCP 模式 / TCP 端口）
@@ -1928,9 +2119,7 @@ object XpqAcc {
             InlineStep(
                 title = "用配对码配对",
                 brief = "填 6 位配对码，只要配一次",
-                body = "点「开始配对」，会挂出配对码浮窗并跳到「无线调试」。在里面点" +
-                        "「使用配对码配对设备」，把 6 位码填进浮窗点「配对」。配对弹窗一关闭，" +
-                        "配对服务就会结束，所以要先让浮窗挂着。",
+                body = "点下方「开始配对」按钮。",
                 actionLabel = "开始配对",
                 action = { startPairingFlow() },
                 detect = { XpqAdbShell.isConnected() },

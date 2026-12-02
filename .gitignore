@@ -7,3 +7,5 @@
 /captures
 .externalNativeBuild
 #/Keystore.properties
+# 调试用实拍截图（临时产物，不进仓库）
+/.workbuddy/shots/
