@@ -2382,12 +2382,23 @@ object XpqAcc {
             }
             .setPositiveButton("确定") { _, _ ->
                 val mode = indexToMode(selected)
-                // 第三项 = 内置 ADB 优先；其它两项关闭该偏好，避免上次选择残留
-                XpqAdbShell.setPreferred(activity, selected == 2)
-                // 清单未声明无障碍服务时，不支持切换到无障碍模式，仅提示、不切换
+                // 清单未声明无障碍服务时，不支持切换到无障碍模式，仅提示、不切换。
+                // 提前到改偏好之前：不该为一个不会发生的切换去停 Sidecar。
                 if (mode == EngineMode.ACCESSIBILITY_SERVICE && !hasAccessibility) {
                     AliveUtils.toast(msg = "当前版本不支持无障碍模式")
                     return@setPositiveButton
+                }
+                // 第三项 = 内置 ADB 优先；其它两项关闭该偏好，避免上次选择残留。
+                // ⚠ 离开内置 ADB 时必须**先断开旧 UiAutomation、再把偏好置 false**：
+                //   反注册经 SidecarBinderWrapper 发出，而偏好一改就会 fallback 到 Shizuku 通道；
+                //   setPreferred(false) 还会在后台回收 Sidecar —— 两者都会让反注册静默失败，
+                //   system_server 里残留 UiAutomation 注册（之后任何通道再注册都报 already registered）。
+                if (selected == 2) {
+                    XpqAdbShell.setPreferred(activity, true)
+                } else {
+                    // 同步断开：一次 binder 往返，确保反注册在 Sidecar 被回收之前完成
+                    if (XpqAdbShell.isPreferred(activity)) disconnect()
+                    XpqAdbShell.setPreferred(activity, false)
                 }
                 // 本次实际生效的「独占开启」服务：显式传入 enableServiceString 优先，
                 // 否则由「开启随选朗读」开关决定（开 = SELECTTOSPEAK，关 = null 即不开启）

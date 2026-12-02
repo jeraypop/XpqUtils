@@ -5,8 +5,12 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
+import com.google.android.accessibility.ext.shell.SidecarBinderWrapper
+import com.google.android.accessibility.ext.shell.XpqAdbShell
 import com.google.android.accessibility.ext.shell.XpqSidecar
+import com.google.android.accessibility.ext.utils.LibCtxProvider
 import com.google.android.accessibility.uiautomation.util.HiddenApi
+import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
 
 /**
@@ -86,6 +90,18 @@ class ProxyUiAutomationConnection(
     var clientBinderRef: IBinder? = null
         private set
 
+    /**
+     * 注册时实际使用的 shell 通道：true = 内置 ADB（[SidecarBinderWrapper]），false = Shizuku。
+     *
+     * **反注册必须与注册走同一条通道**。不能像以前那样在 `handleDisconnect` 里重新读
+     * `XpqAdbShell.isPreferred()`：切模式时偏好会先被改掉（`showEngineModeDialog` 点「无障碍」
+     * 会先 `setPreferred(false)` 并回收 Sidecar），此时再读偏好就会 fallback 到
+     * `ShizukuBinderWrapper`，设备上没运行 Shizuku 时 unregister 直接抛异常 →
+     * system_server 里 `UiAutomation` 注册残留，之后再注册报 already registered。
+     */
+    @Volatile
+    private var usedBuiltin: Boolean = false
+
     /** 注册时实际使用的 AccessibilityServiceInfo.flags（供 getRoot 诊断对比"发出" vs "系统回报"）。 */
     @Volatile
     var registeredFlags: Int = 0
@@ -132,7 +148,10 @@ class ProxyUiAutomationConnection(
             if (raw == null) {
                 throw IllegalStateException("ServiceManager.getService(\"accessibility\") 返回 null")
             }
-            val shellBinder: IBinder = XpqSidecar.wrapShellBinder(raw)
+            // 只在这里读一次偏好：注册/反注册共用同一个 usedBuiltin，避免中途切偏好导致通道漂移
+            usedBuiltin = XpqAdbShell.isPreferred()
+            val shellBinder: IBinder =
+                if (usedBuiltin) SidecarBinderWrapper(raw) else ShizukuBinderWrapper(raw)
             val iam = HiddenApi.asInterfaceIAccessibilityManager(shellBinder)
 
             // 2) 构造 AutomationServiceInfo。
@@ -199,17 +218,55 @@ class ProxyUiAutomationConnection(
             Log.i(tag, "handleDisconnect: 无 client 引用，跳过")
             return
         }
-        try {
-            HiddenApi.ensure()
-            val raw = SystemServiceHelper.getSystemService("accessibility")
-            val shellBinder: IBinder = XpqSidecar.wrapShellBinder(raw)
-            val iam = HiddenApi.asInterfaceIAccessibilityManager(shellBinder)
-            HiddenApi.unregisterUiTestAutomationService(iam, cb)
-            Log.i(tag, "handleDisconnect: 反注册 OK")
-        } catch (t: Throwable) {
-            Log.w(tag, "handleDisconnect 失败", t)
-        } finally {
+        if (unregister(cb)) {
             clientBinderRef = null
+            return
         }
+        // 首次失败（多见于「内置 ADB 已断 / Sidecar 正被回收」）：**不能清 clientBinderRef**，
+        // 否则这次反注册永久丢失 —— system_server 侧 UiAutomation 会一直挂着，直到本进程被杀。
+        // 放到子线程补救：先把 Sidecar 拉起来，再用同一条通道重试一次。
+        Log.w(tag, "handleDisconnect 首次失败，转后台重试（builtin=$usedBuiltin）")
+        Thread {
+            val builtin = usedBuiltin
+            if (builtin) {
+                val ctx = runCatching { LibCtxProvider.appContext }.getOrNull()
+                when {
+                    ctx == null ->
+                        Log.w(tag, "handleDisconnect 重试跳过：appContext 未初始化")
+                    !XpqSidecar.ensureStarted(ctx) ->
+                        Log.w(tag, "handleDisconnect 重试跳过：Sidecar 起不来（${XpqSidecar.lastError}）")
+                }
+            }
+            if (unregister(cb, builtin)) {
+                if (clientBinderRef === cb) clientBinderRef = null
+                Log.i(tag, "handleDisconnect: 后台重试反注册 OK")
+            } else {
+                Log.w(tag, "handleDisconnect: 后台重试仍失败，保留 client 引用待下次清理")
+            }
+        }.apply {
+            isDaemon = true
+            name = "xpq-ua-unregister"
+        }.start()
+    }
+
+    /**
+     * 用「注册时的通道」发出 unregister —— 不能再读偏好，否则切模式时通道会漂移。
+     *
+     * @return true = 系统确认反注册；false = 通道不可用 / 方法没找到，调用方应保留 client 重试。
+     */
+    private fun unregister(cb: IBinder, builtin: Boolean = usedBuiltin): Boolean = try {
+        HiddenApi.ensure()
+        val raw = SystemServiceHelper.getSystemService("accessibility")
+            ?: throw IllegalStateException("ServiceManager.getService(\"accessibility\") 返回 null")
+        val shellBinder: IBinder =
+            if (builtin) SidecarBinderWrapper(raw) else ShizukuBinderWrapper(raw)
+        val iam = HiddenApi.asInterfaceIAccessibilityManager(shellBinder)
+        val ok = HiddenApi.unregisterUiTestAutomationService(iam, cb)
+        if (ok) Log.i(tag, "handleDisconnect: 反注册 OK（builtin=$builtin）")
+        else Log.w(tag, "handleDisconnect: 系统未确认反注册（builtin=$builtin）")
+        ok
+    } catch (t: Throwable) {
+        Log.w(tag, "handleDisconnect 失败（builtin=$builtin）", t)
+        false
     }
 }
