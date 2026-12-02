@@ -54,6 +54,7 @@ import com.google.android.accessibility.ext.shell.XpqAdbShell
 import com.google.android.accessibility.ext.shell.XpqSidecar
 import com.google.android.accessibility.ext.utils.NotificationUtilXpq
 import com.google.android.accessibility.ext.utils.safecheck.OverlayPermissionHelper
+import com.google.android.accessibility.ext.utils.safecheck.TrustedClickReporter
 import com.google.android.accessibility.ext.window.DynamicIslandFloatWindow
 import com.google.android.accessibility.notification.AppExecutors
 import com.google.android.accessibility.selecttospeak.SelectToSpeakServiceAbstract
@@ -697,7 +698,11 @@ object XpqAcc {
         gesture: GestureDescription,
         callback: AccessibilityService.GestureResultCallback?,
         handler: Handler?
-    ): Boolean = driver.dispatchGesture(gesture, callback, handler)
+    ): Boolean {
+        // 手势注入前上报可信点击，AdKit 宿主收到后放行这一次注入
+        TrustedClickReporter.report()
+        return driver.dispatchGesture(gesture, callback, handler)
+    }
 
     /**
      * 读取当前通道的 [AccessibilityServiceInfo]。

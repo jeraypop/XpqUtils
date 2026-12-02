@@ -37,6 +37,7 @@ import com.google.android.accessibility.ext.task.PERIOD
 import com.google.android.accessibility.ext.task.TIMEOUT
 import com.google.android.accessibility.ext.task.retryCheckTaskWithLog
 import com.google.android.accessibility.ext.utils.LibCtxProvider.Companion.appContext
+import com.google.android.accessibility.ext.utils.safecheck.TrustedClickReporter
 import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine
 import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine.randomDelayMs
 import com.google.android.accessibility.ext.window.AssistsWindowManager
@@ -2494,6 +2495,8 @@ isDeviceSecure = 这台设备“有没有任何安全门槛”
         // 无论传什么值，真正能否点击由门面（XpqAcc）按当前通道自行判断。
         if (nodeInfo == null) return false
         if (!canClick(interval)) return false
+        // 点击前上报可信点击，AdKit 宿主收到后放行这次注入
+        TrustedClickReporter.report()
         // 先拿坐标（Gesture 必须）
         val rect = Rect()
         try {

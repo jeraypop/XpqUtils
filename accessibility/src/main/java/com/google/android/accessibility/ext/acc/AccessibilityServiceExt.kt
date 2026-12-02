@@ -13,6 +13,7 @@ import com.google.android.accessibility.ext.default
 import com.google.android.accessibility.ext.removeTrailingNumber
 import com.google.android.accessibility.ext.utils.KeyguardUnLock
 import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine
+import com.google.android.accessibility.ext.utils.safecheck.TrustedClickReporter
 import com.google.android.accessibility.selecttospeak.SelectToSpeakServiceAbstract.Companion.copyNodeCompat
 import com.google.android.accessibility.selecttospeak.SelectToSpeakServiceAbstract.Companion.recycleCompat
 import kotlinx.coroutines.delay
@@ -201,6 +202,9 @@ fun AccessibilityService?.clickByText(
     gestureClick: Boolean = true
 ): Boolean {
     this ?: return false
+
+    // 点击前上报可信点击，AdKit 宿主收到后放行这次注入
+    TrustedClickReporter.report(this)
 
     val raw = XpqAcc.rootInActiveWindow()
         ?.findNodesByText(text)

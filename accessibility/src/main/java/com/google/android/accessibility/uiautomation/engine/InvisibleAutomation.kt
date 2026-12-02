@@ -21,6 +21,7 @@ import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine.
 import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine.SwipeConfig
 import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine.gaussian
 import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine.randomHit
+import com.google.android.accessibility.ext.utils.safecheck.TrustedClickReporter
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -588,8 +589,12 @@ object InvisibleAutomation {
         Log.w(TAG, "performGlobalAction($action) 失败", e); false
     }
 
-    fun clickNode(node: AccessibilityNodeInfo?): Boolean =
-        node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+    fun clickNode(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        // 点击前上报可信点击，AdKit 宿主收到后放行这次注入
+        TrustedClickReporter.report()
+        return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
 
     fun findNode(predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         val root = getRoot() ?: return null
