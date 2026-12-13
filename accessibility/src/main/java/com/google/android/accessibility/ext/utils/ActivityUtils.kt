@@ -32,6 +32,7 @@ import com.google.android.accessibility.ext.utils.LibCtxProvider.Companion.appCo
 import com.google.android.accessibility.ext.utils.NotificationUtilXpq.copyToClipboard
 import com.google.android.accessibility.ext.utils.NumberPickerDialog.dp
 import com.google.android.accessibility.ext.wcapi.PayConfig
+import com.google.android.accessibility.ext.wcapi.PricePlan
 import com.google.android.accessibility.ext.wcapi.openDonate
 
 /**
@@ -155,16 +156,9 @@ object ActivityUtils {
 
     @JvmStatic
     @JvmOverloads
-    fun showKaWangDialog(activity: Context,xiaopu: String,weifk: String,isDan: Boolean = true) {
+    fun showKaWangDialog(activity: Context,xiaopu: String,weifk: String,isDan: Boolean = true, pricePlan: String = PricePlan.TIMER_ALARM) {
 
-        activity.openDonate(
-            PayConfig(), zanshang = false
-//                PayConfig(
-//                    "fkx11204qu3e298yblfpx51",
-//                    R.mipmap.alipay, R.mipmap.wechat
-//                )
-        )
-        if (true)return //这些狗卡网，太坑，爱跑路
+        //if (true)return //这些狗卡网，太坑，爱跑路
         fun tiaoZhuan(url: String) {
             copyToClipboard(url)
             AliveUtils.toast(msg = "网址已复制,可手动在浏览器打开")
@@ -197,7 +191,9 @@ object ActivityUtils {
 
         val s1 = "PS:请确保基础版免费功能在你手机上可用,再开通会员,如果免费版在你手机上用不了(原因:可能是你设置不对,也可能是你用的本软件版本太旧),就先不要购买会员，去升级最新版本\n" + tip
 
-        val s2 = "以下2个入口(某一个不行就试试另一个)均可购买会员(卡密)(查询订单)"
+        val s2 = "入口1和入口2(是第三方发卡网,这些卡网不稳定可能会打不开，也会收取手续费)均可购买会员(卡密)(查询订单)"
+
+        val s2_1 = "入口3 人工发卡(支持微信，支付宝付款，没有第三方卡网收取手续费，所以价格最低)"
 
         val s3 = "\n如果点击入口后,无法自动跳转打开浏览器,有2种方法解决:\n" +
                 "❶.如果无法自动跳转到浏览器,请先找到【应用信息->权限管理->链式启动管理->允许本软件启动其它应用】\n" +
@@ -219,6 +215,11 @@ object ActivityUtils {
             text = s2
             textSize = 14f
             setTextColor(Color.BLUE)
+        }
+        val messageView2_1 = TextView(activity).apply {
+            text = s2_1
+            textSize = 14f
+            setTextColor(Color.RED)
         }
         val messageView3 = TextView(activity).apply {
             text = s3
@@ -256,19 +257,26 @@ object ActivityUtils {
         AlertDialog.Builder(activity)
             .setTitle("会员(卡密)购买入口")
             .setView(root)
-            .setPositiveButton("入口1小铺发卡") { _, _ ->
+            .setPositiveButton("入口1 小铺发卡") { _, _ ->
                 if (switch.isChecked) {
                     // 保存状态
                 }
                 tiaoZhuan(xiaopu)
             }
-            .setNegativeButton("入口2微发卡网") { _, _ ->
+            .setNegativeButton("入口2 微发卡网") { _, _ ->
                 tiaoZhuan(weifk)
             }
             //待定
-            //.setNeutralButton("入口3 卡网(备用)") { _, _ ->
-            //    tiaoZhuan(weifk)
-            //}
+            .setNeutralButton("入口3 人工发卡(价格最低)") { _, _ ->
+                //tiaoZhuan(weifk)
+                activity.openDonate(
+                    PayConfig(), zanshang = false,pricePlan = pricePlan
+                //PayConfig(
+                //    "fkx11204qu3e298yblfpx51",
+                //    R.mipmap.alipay, R.mipmap.wechat
+                //)
+                )
+            }
             .show()
 
 
