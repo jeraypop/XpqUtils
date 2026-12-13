@@ -191,9 +191,9 @@ object ActivityUtils {
 
         val s1 = "PS:请确保基础版免费功能在你手机上可用,再开通会员,如果免费版在你手机上用不了(原因:可能是你设置不对,也可能是你用的本软件版本太旧),就先不要购买会员，去升级最新版本\n" + tip
 
-        val s2 = "入口1和入口2(是第三方发卡网,这些卡网不稳定可能会打不开，也会收取手续费)均可购买会员(卡密)(查询订单)"
+        val s2 = "入口1和入口2(是第三方发卡网,这些卡网不稳定可能会打不开，也会收取手续费)均可购买会员(卡密)(查询订单)\n"
 
-        val s2_1 = "入口3 人工发卡(支持微信，支付宝付款，没有第三方卡网收取手续费，所以价格最低)"
+        val s2_1 = "入口3 人工发卡(直连客服，支持微信，支付宝付款，没有第三方卡网收取手续费，所以价格最低)"
 
         val s3 = "\n如果点击入口后,无法自动跳转打开浏览器,有2种方法解决:\n" +
                 "❶.如果无法自动跳转到浏览器,请先找到【应用信息->权限管理->链式启动管理->允许本软件启动其它应用】\n" +
@@ -250,6 +250,7 @@ object ActivityUtils {
 
         content.addView(messageView1)
         content.addView(messageView2)
+        content.addView(messageView2_1)
         content.addView(messageView3)
         content.addView(switch)
         root.addView(content)
