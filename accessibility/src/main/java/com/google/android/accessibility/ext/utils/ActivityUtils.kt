@@ -31,6 +31,8 @@ import com.android.accessibility.ext.R
 import com.google.android.accessibility.ext.utils.LibCtxProvider.Companion.appContext
 import com.google.android.accessibility.ext.utils.NotificationUtilXpq.copyToClipboard
 import com.google.android.accessibility.ext.utils.NumberPickerDialog.dp
+import com.google.android.accessibility.ext.wcapi.PayConfig
+import com.google.android.accessibility.ext.wcapi.openDonate
 
 /**
  * Company    : 
@@ -154,6 +156,15 @@ object ActivityUtils {
     @JvmStatic
     @JvmOverloads
     fun showKaWangDialog(activity: Context,xiaopu: String,weifk: String,isDan: Boolean = true) {
+
+        activity.openDonate(
+            PayConfig(), zanshang = false
+//                PayConfig(
+//                    "fkx11204qu3e298yblfpx51",
+//                    R.mipmap.alipay, R.mipmap.wechat
+//                )
+        )
+        if (true)return //这些狗卡网，太坑，爱跑路
         fun tiaoZhuan(url: String) {
             copyToClipboard(url)
             AliveUtils.toast(msg = "网址已复制,可手动在浏览器打开")
@@ -184,7 +195,7 @@ object ActivityUtils {
         }
         val tip = if (isDan){""}else{"\n类似于用充值卡给手机号码充话费的模式:\n首先在本软件主界面点击左上角齿轮图标,注册一个账号(注册账号免费,未充值的账号可永久使用基础版免费功能),然后通过下面的两个入口去购买充值卡给账号充值会员可用时间\n"}
 
-        val s1 = "PS:请确保基础版免费功能在你手机上可用,再开通会员,如果免费功能在你手机上用不了(原因:可能是你设置不对,也可能是你用的本软件版本太旧),就不要购买会员了\n" + tip
+        val s1 = "PS:请确保基础版免费功能在你手机上可用,再开通会员,如果免费版在你手机上用不了(原因:可能是你设置不对,也可能是你用的本软件版本太旧),就先不要购买会员，去升级最新版本\n" + tip
 
         val s2 = "以下2个入口(某一个不行就试试另一个)均可购买会员(卡密)(查询订单)"
 

@@ -69,9 +69,22 @@ internal fun goAliPayBarCode(): Intent {
 }
 
 
-internal fun payIntent(context: Context, config: PayConfig): Intent {
+internal fun payIntent(
+    context: Context,
+    config: PayConfig,
+    zanshang: Boolean = true,
+    pricePlan: String = PricePlan.TIMER_ALARM,
+): Intent {
     return Intent(context, ZhiActivity::class.java).also {
         it.putExtra(BuildConfig.EXTRA_KEY_PAY_CONFIG.restoreAllIllusion(), config)
+        it.putExtra(EXTRA_KEY_ZANSHANG, zanshang)
+        it.putExtra(EXTRA_KEY_PRICE_PLAN, pricePlan)
     }
 }
+
+/** 界面类型标记：true = 赞赏（默认），false = 付款。 */
+internal const val EXTRA_KEY_ZANSHANG = "zanshang"
+
+/** 会员价格方案标记。 */
+internal const val EXTRA_KEY_PRICE_PLAN = "price_plan"
 

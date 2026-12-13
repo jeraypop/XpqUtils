@@ -15,6 +15,8 @@ jeraypopeasyfloat = "latest.release"
 easywindow = "latest.release"
 apk1 = "latest.release"
 adKit = "latest.release"
+# 照片时间修复
+filetimeRestore = "1.0.0"
 #26.5
 xxpermission = "28.2"
 devicecompat = "latest.release"
@@ -135,6 +137,7 @@ xpq-utils = { module = "com.github.jeraypop:XpqUtils", version.ref = "xpqu" }
 gesturelib = { module = "com.github.jeraypop:SideGesture", version.ref = "gesturelib" }
 aczhulib = { module = "com.github.jeraypop:accessibilityers", version.ref = "aczhulib" }
 apk1 = { module = "com.github.jeraypop:WXAPK", version.ref = "apk1" }
+filetime-restore = { module = "com.github.jeraypop:FileTimeRestore", version.ref = "filetimeRestore" }
 adkit = { module = "com.github.jeraypop:AdKit", version.ref = "adKit" }
 # 下面这俩都是 库的合集 效果一样
 #updatelib = { module = "com.github.miaoqidong:UpdateLib", version.ref = "updatelib" }

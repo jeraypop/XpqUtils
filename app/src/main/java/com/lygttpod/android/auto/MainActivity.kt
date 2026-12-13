@@ -249,7 +249,7 @@ class MainActivity : XpqBaseActivity<ActivityMainBinding>(
                 return@setOnClickListener
             }
             openDonate(
-                PayConfig()
+                PayConfig(), zanshang = true
 //                PayConfig(
 //                    "fkx11204qu3e298yblfpx51",
 //                    R.mipmap.alipay, R.mipmap.wechat

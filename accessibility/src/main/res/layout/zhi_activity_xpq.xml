@@ -1,89 +1,307 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/zhi_bg"
-    android:layout_width="fill_parent"
-    android:layout_height="fill_parent"
-    android:background="@drawable/common_bg_xpq"
-    android:gravity="center_horizontal"
-    android:orientation="vertical"
-    android:paddingBottom="16dp">
+<!-- 根布局改成 FrameLayout：胶囊和气泡卡片是 ScrollView 的兄弟节点，
+     这样它们不会跟着页面滚动，也不会被 startWeZhi/startAliPay 截进二维码图片里。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
 
+    <!-- 外层 ScrollView 只做小屏兜底：fillViewport 下正常机型内容不足一屏时会被撑满，
+         仍保持「按钮贴底」的原有观感；只有内容超出屏幕（极端小屏/超大字号）时才可滚动。 -->
+    <ScrollView
+        android:layout_width="fill_parent"
+        android:layout_height="fill_parent"
+        android:fillViewport="true"
+        android:overScrollMode="never"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/zhi_bg"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/common_bg_xpq"
+            android:gravity="center_horizontal|center_vertical"
+            android:orientation="vertical"
+            android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:id="@+id/qa_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingTop="16dp">
+
+            <TextView
+                android:id="@+id/tip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="16dp"
+                android:layout_marginRight="16dp"
+                android:gravity="center"
+                android:text="@string/act_switch"
+                android:textColor="#F5F5F5"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/zhi_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="16dp"
+                android:layout_marginRight="16dp"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:text="@string/wei_zhi_title"
+                android:textColor="#ffffff"
+                android:textSize="26dp" />
+
+            <!-- 微信页共三张码：主码（可由 PayConfig.weChatQaImage 定制）+ 赞赏码 + 付款码 -->
+            <ImageView
+                android:id="@+id/qa_image_view"
+                android:layout_width="112dp"
+                android:layout_height="112dp"
+                android:layout_marginTop="6dp"
+                android:clickable="false"
+                android:focusable="false" />
+
+            <ImageView
+                android:id="@+id/qa_image_zanshang"
+                android:layout_width="112dp"
+                android:layout_height="112dp"
+                android:layout_marginTop="6dp"
+                android:clickable="false"
+                android:focusable="false"
+                android:src="@drawable/ic_weixin_zanshang_xpq" />
+
+            <ImageView
+                android:id="@+id/qa_image_shoukuan"
+                android:layout_width="112dp"
+                android:layout_height="112dp"
+                android:layout_marginTop="6dp"
+                android:clickable="false"
+                android:focusable="false"
+                android:src="@drawable/ic_weixin_shoukuan_xpq" />
+
+            <!-- 支付宝页的三张码：主码复用 qa_image_view，下面两张仅切到支付宝时显示 -->
+            <ImageView
+                android:id="@+id/qa_image_ali_zanshang"
+                android:layout_width="112dp"
+                android:layout_height="112dp"
+                android:layout_marginTop="6dp"
+                android:clickable="false"
+                android:focusable="false"
+                android:src="@drawable/ic_zhifubao_zanshang_xpq"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/qa_image_ali_shoukuan"
+                android:layout_width="112dp"
+                android:layout_height="112dp"
+                android:layout_marginTop="6dp"
+                android:clickable="false"
+                android:focusable="false"
+                android:src="@drawable/ic_zhifubao_shoukuan_xpq"
+                android:visibility="gone" />
+
+        </LinearLayout>
+
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/zhi_summery"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginLeft="16dp"
+                android:layout_marginRight="16dp"
+                android:gravity="center"
+                android:text="@string/wei_zhi_tip"
+                android:textColor="#ffffff"
+                android:textSize="15dp" />
+
+            <Button
+                android:id="@+id/zhi_btn"
+                style="@style/BottomBtnStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:minWidth="296dp"
+                android:onClick="onClick"
+                android:text="去赞赏"
+                android:textSize="13dp" />
+        </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- 可拖动的「联系我们」胶囊：位置由代码用 translationX/Y 控制 -->
+    <TextView
+        android:id="@+id/contact_capsule"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/contact_capsule_bg"
+        android:contentDescription="联系我们，可拖动"
+        android:elevation="6dp"
+        android:gravity="center"
+        android:paddingLeft="14dp"
+        android:paddingTop="9dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="9dp"
+        android:text="联系我们 ▾"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp" />
+
+    <!-- 展开后的气泡卡片：位置在展开时按胶囊位置计算（上/下、左/右自动避让） -->
     <LinearLayout
-        android:id="@+id/qa_layout"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
+        android:id="@+id/contact_card"
+        android:layout_width="236dp"
+        android:layout_height="wrap_content"
+        android:background="@drawable/contact_card_bg"
+        android:elevation="10dp"
         android:orientation="vertical"
-        android:paddingBottom="14dp"
-        android:paddingTop="42dp">
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="联系我们"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <!-- 关闭：与再次点击胶囊一致，只收起卡片 -->
+            <TextView
+                android:id="@+id/contact_close"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:contentDescription="收起联系我们"
+                android:gravity="center"
+                android:text="×"
+                android:textColor="#B0BEC5"
+                android:textSize="20sp" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/tip"
-            android:layout_width="wrap_content"
+            android:id="@+id/contact_wechat"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal|center"
-            android:layout_marginLeft="16dp"
-            android:layout_marginRight="16dp"
             android:layout_marginTop="4dp"
-            android:gravity="center"
-            android:text="@string/act_switch"
-            android:textColor="#F5F5F5"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:textColor="#8AB4F8"
             android:textSize="14sp" />
 
         <TextView
-            android:id="@+id/zhi_title"
-            android:layout_width="wrap_content"
-            android:layout_height="0dp"
-            android:layout_gravity="center_horizontal|center"
-            android:layout_marginLeft="16dp"
-            android:layout_marginRight="16dp"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/wei_zhi_title"
-            android:textColor="#ffffff"
-            android:textSize="32dp" />
-
-
-        <ImageView
-            android:id="@+id/qa_image_view"
-            android:layout_width="156dp"
-            android:layout_height="156dp"
-            android:layout_gravity="center_horizontal|center"
-            android:clickable="false"
-            android:focusable="false" />
-
-    </LinearLayout>
-
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_marginBottom="20dp"
-        android:layout_weight="2"
-        android:orientation="vertical">
+            android:id="@+id/contact_qq"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:textColor="#8AB4F8"
+            android:textSize="14sp" />
 
         <TextView
-            android:id="@+id/zhi_summery"
-            android:layout_width="wrap_content"
-            android:layout_height="0dp"
-            android:layout_gravity="center_horizontal|center"
-            android:layout_marginLeft="16dp"
-            android:layout_marginRight="16dp"
-            android:layout_marginTop="26dp"
-            android:layout_weight="1"
-            android:gravity="center"
-            android:text="@string/wei_zhi_tip"
-            android:textColor="#ffffff"
-            android:textSize="15dp" />
+            android:id="@+id/contact_official"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:textColor="#8AB4F8"
+            android:textSize="14sp" />
 
-        <Button
-            android:id="@+id/zhi_btn"
-            style="@style/BottomBtnStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:minWidth="296dp"
-            android:onClick="onClick"
-            android:text="去赞赏"
-            android:textSize="13dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="点击号码复制并跳转"
+            android:textColor="#B0BEC5"
+            android:textSize="11sp" />
     </LinearLayout>
-</LinearLayout>
+
+    <!-- 会员价格胶囊：与「联系我们」同款，可独立拖动、位置分别记忆 -->
+    <TextView
+        android:id="@+id/price_capsule"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/contact_capsule_bg"
+        android:contentDescription="会员价格，可拖动"
+        android:elevation="6dp"
+        android:gravity="center"
+        android:paddingLeft="14dp"
+        android:paddingTop="9dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="9dp"
+        android:text="会员价格 ▾"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:id="@+id/price_card"
+        android:layout_width="236dp"
+        android:layout_height="wrap_content"
+        android:background="@drawable/contact_card_bg"
+        android:elevation="10dp"
+        android:orientation="vertical"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/price_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="会员价格"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/price_close"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:contentDescription="收起会员价格"
+                android:gravity="center"
+                android:text="×"
+                android:textColor="#B0BEC5"
+                android:textSize="20sp" />
+        </LinearLayout>
+
+        <!-- 价格行由代码按 pricePlan 动态填充 -->
+        <LinearLayout
+            android:id="@+id/price_rows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="加上我们的QQ或者微信后，再付款，这样会员才能及时到账"
+            android:textColor="#B0BEC5"
+            android:textSize="11sp" />
+    </LinearLayout>
+</FrameLayout>

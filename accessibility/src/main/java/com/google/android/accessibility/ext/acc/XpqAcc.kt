@@ -1044,18 +1044,23 @@ object XpqAcc {
         // 行内步骤清单里，这里只留一句话，避免说明区过长。
         // 说明里**不再提示**「关闭其它无障碍 / 保留随选朗读」—— 那件事由点「确定」时的代码独占完成，
         // 用户无需照着做；相关说明见开关行右侧的「？」帮助按钮（showSXLDDialog）。
+        // 无障碍模式说明的两行文案：第 2 行末尾的「随选朗读」右侧要挂「？」帮助按钮，
+        // 因此单独抽出来，供下方的分段说明面板复用（与 describeMode 共用同一份文案）。
+        val a11yDescText1 = "1.部分软件(比如：银行类软件,wx)检测设备上有开启的无障碍服务时，可能出现安全提示"
+        val a11yDescText2 = "2.在wx内使用时，可能还需要额外开启 系统自带的 随选朗读"
+
         fun describeMode(mode: EngineMode): String = when {
             mode == EngineMode.ACCESSIBILITY_SERVICE && !hasAccessibility ->
                 "当前版本不支持无障碍模式,如果确定需要无障碍的版本，可下载支持无障碍的版本使用"
             mode == EngineMode.ACCESSIBILITY_SERVICE ->
-                        "无需额外安装软件,但是部分软件(比如：银行类软件,wx)检测设备上无障碍服务开启时，可能出现安全提示"
+                "$a11yDescText1\n$a11yDescText2"
             AutomationShizuku.isManagerMergedIntoHost() ->
                         "为什么引入该模式：" +
-                        "\n一句话：降低被检测到的概率" +
+                        "\n一句话：功能更强大和降低被检测到的概率" +
                         "\n本软件已内置 Shizuku 管理器，无需额外下载"
             else ->
                         "为什么引入该模式：" +
-                        "\n一句话：降低被检测到的概率" +
+                        "\n一句话：功能更强大和降低被检测到的概率" +
                         "\n需要额外下载一个免费开源的 Shizuku 软件"
         }
 
@@ -1097,9 +1102,11 @@ object XpqAcc {
         var switchPanelRef: View? = null
         var builtinPanelRef: View? = null
         var shizukuPanelRef: View? = null
+        // 无障碍模式的分段说明面板（第 2 行「随选朗读」右侧带「？」），同样需要延后赋值
+        var a11yDescPanelRef: View? = null
         // 顶部说明保持简短（避免弹窗过高），完整步骤在「打开WiFi设置界面」行里就地展开
         val builtinDesc = "为什么引入该模式：" +
-                "\n一句话：降低被检测到的概率" +
+                "\n一句话：功能更强大和降低被检测到的概率" +
                 "\n与 WiFi 模式（Shizuku）效果一样"
         // 行内步骤区的操作按钮要跳系统页 / 弹授权框，先把模式弹窗关掉；dialog 在下方创建，这里先占位
         var modeDialogRef: AlertDialog? = null
@@ -1111,29 +1118,27 @@ object XpqAcc {
             switchPanelRef?.visibility = if (index == 0) View.GONE else View.VISIBLE
             builtinPanelRef?.visibility = if (builtin) View.VISIBLE else View.GONE
             shizukuPanelRef?.visibility = if (index == 1) View.VISIBLE else View.GONE
+
+            val mode = indexToMode(index)
+            titleView.setOnClickListener(null)
+            titleView.movementMethod = null
+
+            // 无障碍模式（且清单已声明服务）改用分段说明面板：第 2 行「随选朗读」右侧带「？」帮助按钮，
+            // 与两种 WiFi 模式里那枚「？」同款同源（buildHelpDot + showSXLDDialog）。
+            // 清单未声明服务时仍用单一 titleView 展示「不支持」提示。
+            val useA11yPanel = mode == EngineMode.ACCESSIBILITY_SERVICE && hasAccessibility
+            a11yDescPanelRef?.visibility = if (useA11yPanel) View.VISIBLE else View.GONE
+            titleView.visibility = if (useA11yPanel) View.GONE else View.VISIBLE
+            if (useA11yPanel) return
+
             if (builtin) {
                 // 步骤入口是「打开WiFi设置界面」行（见下方 guideRow），说明文字保持纯文本
-                titleView.setOnClickListener(null)
-                titleView.movementMethod = null
                 titleView.text = builtinDesc
                 return
             }
-            titleView.setOnClickListener(null)
-            val mode = indexToMode(index)
-            if (mode == EngineMode.ACCESSIBILITY_SERVICE) {
-                // 无障碍模式**不再放可点击链接**：原来那行「请跳转到☞☞：https://settings.设置」点开的是
-                // showCheckDialog 引导，而点「确定」在失败 / 无权限时弹的是**同一个**引导对话框
-                // （见 applyModeAndGuideToSetting，调用参数一字不差），成功时就更不需要引导 ——
-                // 属于重复入口；且它自己不切模式、只弹引导（"半截操作"），容易让人以为点完就切好了。
-                titleView.movementMethod = null
-                titleView.text = describeMode(mode)
-            } else {
-                // Shizuku 模式：说明保持纯文本，下载地址 / 使用教程 / 启动授权步骤
-                // 全部收进「打开 Shizuku 设置界面」行的行内步骤清单。
-                // 「随选朗读」说明仍由开关行右侧的「？」帮助按钮（showSXLDDialog）提供。
-                titleView.movementMethod = null
-                titleView.text = describeMode(mode)
-            }
+            // Shizuku 模式：说明保持纯文本，下载地址 / 使用教程 / 启动授权步骤
+            // 全部收进「打开 Shizuku 设置界面」行的行内步骤清单。
+            titleView.text = describeMode(mode)
         }
         renderMode(currentIndex)
 
@@ -1212,6 +1217,39 @@ object XpqAcc {
                 setOnClickListener { onClick() }
             }
         val showSelectToSpeakHelp: () -> Unit = { showSXLDDialog(activity) }
+
+        // 无障碍模式说明面板：第 1 条独占一行；第 2 条把「随选朗读」放在行尾，右侧紧贴一个「？」。
+        // 该「？」与两种 WiFi 模式下「同时开启 随选朗读」行右侧的完全同款（buildHelpDot + 同一帮助弹窗），
+        // 整行也可点（与那两个开关行一致，避免 18dp 圆点太难点中）。
+        // 拆成两行是因为「？」必须紧跟「随选朗读」末尾，单个 TextView 内嵌不了可点击按钮。
+        val a11yDescPanel = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                (20 * density).toInt(),
+                (10 * density).toInt(),
+                (20 * density).toInt(),
+                (10 * density).toInt()
+            )
+            addView(TextView(activity).apply {
+                text = a11yDescText1
+                textSize = 14f
+                setTextColor(0xFF212121.toInt())
+            })
+            addView(
+                buildTitleRow(
+                    TextView(activity).apply {
+                        text = a11yDescText2
+                        textSize = 14f
+                        setTextColor(0xFF212121.toInt())
+                    },
+                    buildHelpDot("为何需要 随选朗读", showSelectToSpeakHelp),
+                    showSelectToSpeakHelp
+                )
+            )
+            visibility = View.GONE
+        }
+        a11yDescPanelRef = a11yDescPanel
+
         val selectToSpeakTitleRow = buildTitleRow(
             selectToSpeakTitleView,
             buildHelpDot("为何需要 随选朗读", showSelectToSpeakHelp),
@@ -2307,6 +2345,7 @@ object XpqAcc {
             orientation = LinearLayout.VERTICAL
             // 顺序：说明文字 → 开启Shizuku模式 / 开启WiFi模式 → 两个开关（入口行在开关之上）
             addView(titleView)
+            addView(a11yDescPanel)
             addView(shizukuPanel)
             addView(builtinPanel)
             addView(switchPanel)
@@ -2315,6 +2354,8 @@ object XpqAcc {
         builtinPanelRef = builtinPanel
         shizukuPanelRef = shizukuPanel
         if (currentIndex == 0) switchPanel.visibility = View.GONE
+        // 面板引用此时才齐：重渲染一次，让无障碍模式的「分段说明面板 ↔ 单一文本」切换真正生效
+        renderMode(currentIndex)
 
         // 自定义面板整体限高 + 可滚动：行内步骤展开后内容会很高，
         // 不限高会把「确定 / 取消」按钮挤出屏幕（部分机型弹窗不自动收缩）。
@@ -2481,7 +2522,8 @@ object XpqAcc {
                 val readyPollStepMs = 100L
 
                 // 无障碍模式：宿主若已拿到 WRITE_SECURE_SETTINGS（连接 Shizuku 时由 shell 执行过
-                // `pm grant`），可直接写系统 secure 表把服务开启，无需用户再去设置页手动点亮；
+                // `pm grant`），可直接写系统 secure 表把服务开启（连同系统自带的随选朗读），
+                // 无需用户再去设置页手动点亮；
                 // 没有该权限则维持原逻辑（切模式 + 弹跳转设置的引导）。
                 val canEnableAccByCode = mode == EngineMode.ACCESSIBILITY_SERVICE &&
                         activity.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
@@ -2492,9 +2534,11 @@ object XpqAcc {
                     // 等服务实例真的就绪再切通道，否则 applyEngineMode 会因为 instance 仍为 null 而误报失败。
                     Thread {
                         val flat = hostAccessibilityServiceFlat()
+                        // 一次写入「宿主无障碍服务 + 系统自带的随选朗读」：分两次写会互相覆盖名单，
+                        // 所以走批量接口（增量模式，不影响设备上其它已开启的服务）。
                         val result = flat?.let {
-                            AccessibilityEnableHelper.enableAccessibilityService(
-                                activity.applicationContext, it
+                            AccessibilityEnableHelper.enableAccessibilityServices(
+                                activity.applicationContext, listOf(it, SELECTTOSPEAK)
                             )
                         }
                         // 写入成功还要等服务被系统绑定；绑定超时一并算失败，退回跳转设置的引导。
@@ -2709,16 +2753,16 @@ object XpqAcc {
     }
     @JvmStatic
     fun showSXLDDialog(activity: Activity) {
-        val msg = "随着ai的爆发，几乎人人都能写软件了，故wx加强了对自动化软件的检测，它能获取到设备上已开启自动化(主要是无障碍)的所有软件" +
+        val msg = "随着ai的爆发，几乎人人都能写软件了，故wx加强了对自动化软件的检测，它能获取到设备上已开启自动化(包括无障碍)的所有软件" +
                 "但总不能一刀切的都不让其工作吧，于是分为了黑名单和白名单，其中 系统自带的 随选朗读 就在白名单中，" +
                 "简单说，在wx中，黑名单中的软件无法正常工作，只有白名单中的软件才能正常工作，所以我们要" +
-                "\n开启系统自带的  \n随选朗读「作用：保证 WiFi 模式下在wx里正常工作」" +
+                "\n开启系统自带的  \n随选朗读「作用：使 在wx里正常工作」" +
                 "\n关闭其它所有的无障碍服务「作用：降低被检测到概率」"
         val dialog = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
             .setTitle("为何需要 随选朗读")
             .setMessage(msg)
-            .setPositiveButton("知道了") { _, _ ->
-                //NotificationUtilXpq.gotoAccessibilitySetting(activity)
+            .setPositiveButton("去开启") { _, _ ->
+                openAccessibilityDetails(activity, SELECTTOSPEAK)
             }
             .setNegativeButton("取消"){ _, _ ->
                 //viewUrl()
@@ -2738,6 +2782,39 @@ object XpqAcc {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(btnColor)
         }
     }
+
+    /**
+     * 跳到系统无障碍设置里对应服务的详情页，方便用户直接把「随选朗读」打开。
+     *
+     * Android 11+ 用 ACTION_ACCESSIBILITY_DETAILS_SETTINGS + EXTRA_COMPONENT_NAME 可直达单项详情页；
+     * 低版本或部分定制 ROM 不支持时，退回无障碍设置总列表（用户在列表里自己找）。
+     */
+    private fun openAccessibilityDetails(activity: Activity, flatComponent: String) {
+        val opened = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val component = ComponentName.unflattenFromString(flatComponent)
+                if (component != null) {
+                    // Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS（API 30 起）的字面值：
+                    // 当前 compileSdk 的 stub 里没有导出该常量，故直接写 action 字符串。
+                    activity.startActivity(
+                        Intent(ACTION_ACCESSIBILITY_DETAILS_SETTINGS).apply {
+                            putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+                        }
+                    )
+                    true
+                } else false
+            } else false
+        }.getOrDefault(false)
+        if (opened) return
+        runCatching {
+            activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }.onFailure { AliveUtils.toast(msg = "未找到无障碍设置页") }
+    }
+
+    /** `Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS`：直达单个无障碍服务的详情页。 */
+    private const val ACTION_ACCESSIBILITY_DETAILS_SETTINGS =
+        "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
+
     @JvmStatic
     fun showHostAccDialog(activity: Activity, imgRes: Int = R.drawable.backgroundshow_xpq) {
         val msg = "本开关决定：切换到 WiFi 模式时，是否同时打开【无障碍模式】。\n\n" +

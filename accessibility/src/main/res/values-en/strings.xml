@@ -117,10 +117,21 @@
     <string name="donate_qa">赞赏二維碼</string>
     <string name="act_switch">點擊任何地方切換赞赏方式</string>
     <string name="wechat_is_not_installed">微信是否已安装？</string>
+    <string name="open_wechat_manually">无法唤起微信，请手动打开微信后扫一扫</string>
     <string name="open_failed">打开失败</string>
     <string name="open_donation_failed">无法打开赞赏页面</string>
+
+    <!-- 付款界面（与赞赏界面共用布局与交互，仅文案不同） -->
+    <string name="wei_shou_title">付款·微信</string>
+    <string name="ali_shou_title">付款·支付宝</string>
+    <string name="ali_shou_sao">去付款</string>
+    <!-- 支付宝页底部说明：与微信页 wei_zhi_tip 保持同样的三步格式 -->
+    <string name="ali_sao_tip">1.先截屏保存上面的二维码\n2.打开支付宝扫一扫\n3.从相册里选择刚刚的二维码</string>
+    <string name="act_switch_shou">点击任何地方切换付款方式</string>
+    <string name="open_receipt_failed">无法打开付款页面</string>
     <string name="url_code_error">urlCode有误!</string>
     <string name="alipay_is_not_installed">支付宝是否已安装？</string>
+    <string name="open_alipay_manually">无法唤起支付宝，请手动打开支付宝后扫一扫</string>
     <string name="closehideplus">Background hiding Plus has been disabled, can be re-enabled</string>
 
     <string name="sensitive_notification_guide">Click me view detailed guide</string>
