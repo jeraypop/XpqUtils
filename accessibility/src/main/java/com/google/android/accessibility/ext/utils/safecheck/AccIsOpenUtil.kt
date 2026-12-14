@@ -12,12 +12,15 @@ import com.google.android.accessibility.ext.acc.AccessibilityEnableHelper
 import com.google.android.accessibility.ext.acc.EngineMode
 import com.google.android.accessibility.ext.acc.XpqAcc
 import com.google.android.accessibility.ext.utils.AliveUtils
+import com.google.android.accessibility.ext.utils.AppInfoUtil
 import com.google.android.accessibility.ext.utils.KeyguardUnLock.sendLog
 import com.google.android.accessibility.ext.utils.LibCtxProvider.Companion.appContext
+import com.google.android.accessibility.ext.utils.MMKVConst.XPQ_WX_PKG
 import com.google.android.accessibility.ext.window.LogWrapper_NoNet
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.max
 
 /**
  * Company    : 
@@ -177,12 +180,15 @@ object AccIsOpenUtil {
      * **不要在 UI 线程直接调**；不想自己起线程就用 [checkSelectToSpeakAsync]。
      *
      * 分流：
-     * - **无障碍模式** → 只记日志提示「建议切换到 Shizuku」（wx 里用无障碍极大概率被检测到），返回 false；
-     * - **Shizuku 模式** → 已满足（[onlyWhiteAccessibilityIsEnabled]：**只**开着白名单那一个）直接 true；
+     * - **无障碍模式** → 先记日志提示「建议切换到 Shizuku」（wx 里用无障碍极大概率被检测到）；
+     *   仅当**微信版本 > 8.0.80** 才继续走下面的共用流程，否则返回 false；
+     * - **Shizuku 模式** → 直接走共用流程：已满足（[onlyWhiteAccessibilityIsEnabled]：**只**开着白名单那一个）直接 true；
      *   否则独占开启随选朗读：**开启动作本身失败**（无 shell 也无 `WRITE_SECURE_SETTINGS`）时
      *   直接返回 false，**不再白等 [time]**；动作成功才等 [time] 再**回读校验**，满足 true，
-     *   否则 toast 提示并 false；
-     * - **其它情况**（未连接等）→ false。
+     *   否则 toast 提示并 false。
+     *
+     * 两种模式真正干活的代码完全共用：[ensureSelectToSpeakOn] 负责「检查 → 独占开启 → 等待 → 回读」，
+     * [reportSelectToSpeakFail] 负责失败收口（toast + 双通道日志），模式差异只剩文案。
      *
      * ⚠ 判定用的是严格版 [onlyWhiteAccessibilityIsEnabled]（有且仅有白名单服务），不是宽松版
      * [whiteAccessibilityIsEnabled] —— 后者「同时还开着别的无障碍」也算 true，与本方法「降低被检测概率」的目的不符。
@@ -191,44 +197,68 @@ object AccIsOpenUtil {
      */
     @JvmStatic
     @JvmOverloads
-    fun checkSelectToSpeak(time: Long = 1500L): Boolean{
-        if (XpqAcc.mode == EngineMode.ACCESSIBILITY_SERVICE){
-            LogWrapper_NoNet.logAppend_NoNet("当前工作模式：无障碍服务(在wx中使用无障碍极大概率会被检测到) 建议切换到 Shizuku")
-            sendLog("当前工作模式：无障碍服务(在wx中使用无障碍极大概率会被检测到) 建议切换到 Shizuku")
-            return false
-        }else if (XpqAcc.mode == EngineMode.UIAUTOMATION){
-            LogWrapper_NoNet.logAppend_NoNet("当前工作模式：Shizuku")
-            sendLog("当前工作模式：Shizuku")
-            val open = "随选朗读已开启「作用：保证shizuku模式下在wx里正常工作」 且 其它无障碍都关闭「作用：降低被检测到概率」"
-            val close = "请开启随选朗读「作用：保证shizuku模式下在wx里正常工作」 并 关闭其它所有的无障碍「作用：降低被检测到概率」"
-            // 失败收口：toast（内部已切主线程）+ 双通道日志。新增失败路径时改这一处即可。
-            fun reportFail(): Boolean {
-                AliveUtils.toast(msg = close)
-                LogWrapper_NoNet.logAppend_NoNet(close)
-                sendLog(close)
-                return false
-            }
-            if (!AccIsOpenUtil.onlyWhiteAccessibilityIsEnabled()){
-                //请开启随选朗读并关闭其它无障碍
-                val result = XpqAcc.enableAccessibilityServiceOnly(XpqAcc.SELECTTOSPEAK)
-                // 开启动作本身就没成功（既无 shell 也无 WRITE_SECURE_SETTINGS）→ 注定不会生效，
-                // 不必再白等 time 毫秒才回读；直接按失败处理（异步版里也省掉一段无谓延迟）。
-                if (!result.success) return reportFail()
-                SystemClock.sleep(time)
-                if (AccIsOpenUtil.onlyWhiteAccessibilityIsEnabled()){
-                    LogWrapper_NoNet.logAppend_NoNet(open)
-                    sendLog(open)
-                    return true
-                }else{
-                    return reportFail()
+    fun checkSelectToSpeak(time: Long = 1500L): Boolean {
+        return when (XpqAcc.mode) {
+            EngineMode.ACCESSIBILITY_SERVICE -> {
+                logBoth("当前工作模式：无障碍服务(在wx中使用无障碍极大概率会被检测到) 建议切换到 Shizuku")
+                // 微信版本需大于 8.0.80 才继续处理；不高于 8.0.80 时保持原行为直接 false
+                if (AliveUtils.compareVersionSize(AppInfoUtil.getVersionName(pkgName = XPQ_WX_PKG), "8.0.80") <= 0) {
+                    false
+                } else {
+                    ensureSelectToSpeakOn(
+                        open = "随选朗读已开启「作用：保证在wx里正常工作」",
+                        close = "请开启随选朗读「作用：保证在wx里正常工作」",
+                        time = time
+                    )
                 }
             }
-            else{
-                LogWrapper_NoNet.logAppend_NoNet(open)
-                sendLog(open)
-                return true
+
+            EngineMode.UIAUTOMATION -> {
+                logBoth("当前工作模式：Shizuku")
+                ensureSelectToSpeakOn(
+                    open = "随选朗读已开启「作用：保证shizuku模式下在wx里正常工作」 且 其它无障碍都关闭「作用：降低被检测到概率」",
+                    close = "请开启随选朗读「作用：保证shizuku模式下在wx里正常工作」 并 关闭其它所有的无障碍「作用：降低被检测到概率」",
+                    time = time
+                )
             }
         }
+    }
+
+    /**
+     * [checkSelectToSpeak] 两种工作模式完全共用的主干流程：**已满足 → 直接 true**；
+     * 否则独占开启随选朗读，开启动作失败不白等，成功才 sleep [time] 再回读校验。
+     *
+     * @param open  成功（已开启）时记的日志文案，两种模式措辞不同。
+     * @param close 失败时 toast / 记日志的文案，两种模式措辞不同。
+     */
+    private fun ensureSelectToSpeakOn(open: String, close: String, time: Long): Boolean {
+        if (onlyWhiteAccessibilityIsEnabled()) {
+            logBoth(open)
+            return true
+        }
+        //请开启随选朗读并关闭其它无障碍
+        val result = XpqAcc.enableAccessibilityServiceOnly(XpqAcc.SELECTTOSPEAK)
+        // 开启动作本身就没成功（既无 shell 也无 WRITE_SECURE_SETTINGS）→ 注定不会生效，
+        // 不必再白等 time 毫秒才回读；直接按失败处理（异步版里也省掉一段无谓延迟）。
+        if (!result.success) return reportSelectToSpeakFail(close)
+        SystemClock.sleep(time)
+        if (onlyWhiteAccessibilityIsEnabled()) {
+            logBoth(open)
+            return true
+        }
+        return reportSelectToSpeakFail(close)
+    }
+
+    /** 双通道日志：库内文件日志（[LogWrapper_NoNet]）+ 宿主日志（[sendLog]）。 */
+    private fun logBoth(msg: String) {
+        LogWrapper_NoNet.logAppend_NoNet(msg)
+        sendLog(msg)
+    }
+
+    /** 失败收口：toast（内部已切主线程）+ 双通道日志。新增失败路径时只改这一处。 */
+    private fun reportSelectToSpeakFail(close: String): Boolean {
+        AliveUtils.toast(msg = close)
+        logBoth(close)
         return false
     }
 
@@ -264,7 +294,6 @@ object AccIsOpenUtil {
             }
         }
     }
-
     /**
      * 系统**解析后**认为已启用的无障碍服务（binder 到 system_server 的 AccessibilityManager）。
      *

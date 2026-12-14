@@ -93,8 +93,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import java.math.BigInteger
 import java.util.Locale
-import kotlin.math.max
 
 @SuppressLint("StaticFieldLeak")
 object AliveUtils {
@@ -643,22 +643,37 @@ object AliveUtils {
         } else true
     }
 
+    /**
+     * 比较两个点分版本号的大小（逐段按数值比较，例如 1.10 > 1.9，而不是字符串比较的 1.10 < 1.9）。
+     *
+     * 容错规则：
+     * - 每段只取其中第一组连续数字作为该段数值，其余字符忽略："3-beta" → 3，"v1" → 1；
+     * - 段里没有数字时按 0 处理，空段（"1..2"）、纯字母段都不会抛异常；
+     * - 两边段数不一致时，缺的段按 0 补齐："1.2" 与 "1.2.0" 相等；
+     * - 段数值用 [BigInteger] 比较，超出 Long/Int 范围的超长数字既不溢出也不崩。
+     *
+     * @return v1 小于 v2 返回 -1；相等返回 0；v1 大于 v2 返回 1。
+     */
     @JvmStatic
-    fun compareVersions(v1: String, v2: String): Int {
-        val parts1 = v1.split("\\.".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
-        val parts2 = v2.split("\\.".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
-
-        val maxLength = max(parts1.size.toDouble(), parts2.size.toDouble()).toInt()
+    fun compareVersionSize(v1: String, v2: String): Int {
+        val parts1 = v1.split('.')
+        val parts2 = v2.split('.')
+        val maxLength = maxOf(parts1.size, parts2.size)
         for (i in 0 until maxLength) {
-            val num1 = if (i < parts1.size) parts1[i].toInt() else 0
-            val num2 = if (i < parts2.size) parts2[i].toInt() else 0
-
-            if (num1 != num2) {
-                return Integer.compare(num1, num2)
-            }
+            val result = parseVersionSegment(parts1.getOrNull(i))
+                .compareTo(parseVersionSegment(parts2.getOrNull(i)))
+            if (result != 0) return result
         }
         return 0
     }
+
+    /** 取版本段里的第一组连续数字；没有数字就视为 0。 */
+    private fun parseVersionSegment(segment: String?): BigInteger {
+        val digits = segment?.let { VERSION_DIGITS.find(it)?.value }
+        return digits?.let { BigInteger(it) } ?: BigInteger.ZERO
+    }
+
+    private val VERSION_DIGITS = Regex("""\d+""")
 
 
     @JvmOverloads
