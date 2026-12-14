@@ -200,12 +200,13 @@ object AccIsOpenUtil {
     fun checkSelectToSpeak(time: Long = 1500L): Boolean {
         return when (XpqAcc.mode) {
             EngineMode.ACCESSIBILITY_SERVICE -> {
-                logBoth("当前工作模式：无障碍服务(在wx中使用无障碍极大概率会被检测到) 建议切换到 Shizuku")
+                logBoth("当前工作模式：无障碍服务(在wx中使用无障碍极大概率会被检测到) 建议切换到 WIFI模式")
                 // 微信版本需大于 8.0.80 才继续处理；不高于 8.0.80 时保持原行为直接 false
                 if (AliveUtils.compareVersionSize(AppInfoUtil.getVersionName(pkgName = XPQ_WX_PKG), "8.0.80") <= 0) {
                     false
                 } else {
                     ensureSelectToSpeakOn(
+                        isAccess = true,
                         open = "随选朗读已开启「作用：保证在wx里正常工作」",
                         close = "请开启随选朗读「作用：保证在wx里正常工作」",
                         time = time
@@ -214,10 +215,11 @@ object AccIsOpenUtil {
             }
 
             EngineMode.UIAUTOMATION -> {
-                logBoth("当前工作模式：Shizuku")
+                logBoth("当前工作模式：WiFi模式")
                 ensureSelectToSpeakOn(
-                    open = "随选朗读已开启「作用：保证shizuku模式下在wx里正常工作」 且 其它无障碍都关闭「作用：降低被检测到概率」",
-                    close = "请开启随选朗读「作用：保证shizuku模式下在wx里正常工作」 并 关闭其它所有的无障碍「作用：降低被检测到概率」",
+                    isAccess = false,
+                    open = "随选朗读已开启「作用：保证WiFi模式下在wx里正常工作」 且 其它无障碍都关闭「作用：降低被检测到概率」",
+                    close = "请开启随选朗读「作用：保证WiFi模式下在wx里正常工作」 并 关闭其它所有的无障碍「作用：降低被检测到概率」",
                     time = time
                 )
             }
@@ -231,13 +233,18 @@ object AccIsOpenUtil {
      * @param open  成功（已开启）时记的日志文案，两种模式措辞不同。
      * @param close 失败时 toast / 记日志的文案，两种模式措辞不同。
      */
-    private fun ensureSelectToSpeakOn(open: String, close: String, time: Long): Boolean {
+    private fun ensureSelectToSpeakOn(isAccess: Boolean, open: String, close: String, time: Long): Boolean {
         if (onlyWhiteAccessibilityIsEnabled()) {
             logBoth(open)
             return true
         }
-        //请开启随选朗读并关闭其它无障碍
-        val result = XpqAcc.enableAccessibilityServiceOnly(XpqAcc.SELECTTOSPEAK)
+        val result = if (isAccess){
+            //开启随选朗读不关闭其它无障碍
+            XpqAcc.enableAccessibilityService(XpqAcc.SELECTTOSPEAK)
+        }else{
+            //开启随选朗读并关闭其它无障碍
+            XpqAcc.enableAccessibilityServiceOnly(XpqAcc.SELECTTOSPEAK)
+        }
         // 开启动作本身就没成功（既无 shell 也无 WRITE_SECURE_SETTINGS）→ 注定不会生效，
         // 不必再白等 time 毫秒才回读；直接按失败处理（异步版里也省掉一段无谓延迟）。
         if (!result.success) return reportSelectToSpeakFail(close)
