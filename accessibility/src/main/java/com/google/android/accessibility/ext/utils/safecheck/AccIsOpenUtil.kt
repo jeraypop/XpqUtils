@@ -234,14 +234,19 @@ object AccIsOpenUtil {
      * @param close 失败时 toast / 记日志的文案，两种模式措辞不同。
      */
     private fun ensureSelectToSpeakOn(isAccess: Boolean, open: String, close: String, time: Long): Boolean {
-        if (onlyWhiteAccessibilityIsEnabled()) {
-            logBoth(open)
-            return true
-        }
+
         val result = if (isAccess){
+            if (whiteAccessibilityIsEnabled()){
+                logBoth(open)
+                return true
+            }
             //开启随选朗读不关闭其它无障碍
             XpqAcc.enableAccessibilityService(XpqAcc.SELECTTOSPEAK)
         }else{
+            if (onlyWhiteAccessibilityIsEnabled()) {
+                logBoth(open)
+                return true
+            }
             //开启随选朗读并关闭其它无障碍
             XpqAcc.enableAccessibilityServiceOnly(XpqAcc.SELECTTOSPEAK)
         }
