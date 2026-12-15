@@ -46,9 +46,11 @@ import com.google.android.accessibility.ext.acc.XpqAcc.connectUiAutomation
 import com.google.android.accessibility.ext.acc.XpqAcc.use
 import com.google.android.accessibility.ext.utils.AliveUtils
 import com.google.android.accessibility.ext.utils.AliveUtils.showCheckDialog
+import com.google.android.accessibility.ext.utils.AppInfoUtil
 import com.google.android.accessibility.ext.utils.LibCtxProvider
 import com.google.android.accessibility.ext.utils.LibCtxProvider.Companion.appContext
 import com.google.android.accessibility.ext.utils.MMKVConst
+import com.google.android.accessibility.ext.utils.MMKVConst.XPQ_WX_PKG
 import com.google.android.accessibility.ext.utils.MMKVUtil
 import com.google.android.accessibility.ext.shell.XpqAdbShell
 import com.google.android.accessibility.ext.shell.XpqSidecar
@@ -1048,12 +1050,17 @@ object XpqAcc {
         // 因此单独抽出来，供下方的分段说明面板复用（与 describeMode 共用同一份文案）。
         val a11yDescText1 = "1.部分软件(比如：银行类软件,wx)检测设备上有开启的无障碍服务时，可能出现安全提示"
         val a11yDescText2 = "2.在wx内使用时，可能还需要额外开启 系统自带的 随选朗读"
+        // 第 2 条「随选朗读」提示仅在微信版本 > 8.0.80 时展示（与 checkSelectToSpeak 的分流阈值一致）。
+        // 微信未安装/版本读取失败时 getVersionName 返回 UNKNOWN，比较按 0 处理，不展示以免误导。
+        val showA11ySelectToSpeakTip = AliveUtils.compareVersionSize(
+            AppInfoUtil.getVersionName(pkgName = XPQ_WX_PKG), "8.0.80"
+        ) > 0
 
         fun describeMode(mode: EngineMode): String = when {
             mode == EngineMode.ACCESSIBILITY_SERVICE && !hasAccessibility ->
                 "当前版本不支持无障碍模式,如果确定需要无障碍的版本，可下载支持无障碍的版本使用"
             mode == EngineMode.ACCESSIBILITY_SERVICE ->
-                "$a11yDescText1\n$a11yDescText2"
+                if (showA11ySelectToSpeakTip) "$a11yDescText1\n$a11yDescText2" else a11yDescText1
             AutomationShizuku.isManagerMergedIntoHost() ->
                         "为什么引入该模式：" +
                         "\n一句话：功能更强大和降低被检测到的概率" +
@@ -1235,17 +1242,20 @@ object XpqAcc {
                 textSize = 14f
                 setTextColor(0xFF212121.toInt())
             })
-            addView(
-                buildTitleRow(
-                    TextView(activity).apply {
-                        text = a11yDescText2
-                        textSize = 14f
-                        setTextColor(0xFF212121.toInt())
-                    },
-                    buildHelpDot("为何需要 随选朗读", showSelectToSpeakHelp),
-                    showSelectToSpeakHelp
+            // 微信 <= 8.0.80（或未安装/读不到版本）时整条隐藏，包括右侧「？」帮助按钮
+            if (showA11ySelectToSpeakTip) {
+                addView(
+                    buildTitleRow(
+                        TextView(activity).apply {
+                            text = a11yDescText2
+                            textSize = 14f
+                            setTextColor(0xFF212121.toInt())
+                        },
+                        buildHelpDot("为何需要 随选朗读", showSelectToSpeakHelp),
+                        showSelectToSpeakHelp
+                    )
                 )
-            )
+            }
             visibility = View.GONE
         }
         a11yDescPanelRef = a11yDescPanel
