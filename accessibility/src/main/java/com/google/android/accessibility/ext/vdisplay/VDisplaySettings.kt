@@ -24,6 +24,9 @@ import com.google.android.accessibility.ext.utils.ActivityUtils
 import com.google.android.accessibility.ext.utils.safecheck.OverlayPermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -110,6 +113,8 @@ object VDisplaySettings {
     }
 
     private const val PREVIEW_VIDEO_URL =
+        "https://raw.githubusercontent.com/miaoqidong/sendMsg/main/xuni.mp4"
+    private const val PREVIEW_VIDEO_URL_BACKUP =
         "https://gitlab.com/mytiper/send/-/raw/master/public/xuni.mp4"
     private const val VIDEO_CACHE_DIR = "xpq_preview_video"
     private const val VIDEO_CHECK_TIMEOUT_MS = 3_000
@@ -120,33 +125,128 @@ object VDisplaySettings {
     private var videoPreparing = false
 
     /**
-     * 演示视频：首次下载到 `cacheDir`，之后每次点击只发一个 HEAD 校验（ETag / Last-Modified），
-     * 没更新就直接播本地文件；断了网也能播缓存。
+     * 任意远程视频（虚拟屏演示视频 / 模式选择视频教程等）的统一播放入口，
+     * 与虚拟屏演示视频同一套逻辑：首次下载到 `cacheDir`，之后每次点击只发一个 HEAD 校验
+     * （ETag / Last-Modified），没更新就直接用内置播放器播本地文件；断了网也能播缓存。
      */
-    private fun playPreviewVideo(activity: Activity) {
-        if (videoPreparing) return
+    @JvmStatic
+    @JvmOverloads
+    fun playRemoteVideo(
+        activity: Activity,
+        url: String,
+        loadingText: String = "正在准备演示视频…",
+        failText: String = "演示视频加载失败，请检查网络"
+    ) {
+        playRemoteVideos(activity, listOf(url), loadingText, failText)
+    }
+
+    /**
+     * 多地址版：GitHub raw 地址会自动展开出常用镜像（jsDelivr / gitmirror / ghproxy 等），
+     * 并发测速后按延迟从快到慢依次尝试，失败自动换下一个，任一成功即播放；
+     * 若某个地址已有本地缓存则优先直接用它（不再测速）。
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun playRemoteVideos(
+        activity: Activity,
+        urls: List<String>,
+        loadingText: String = "正在准备演示视频…",
+        failText: String = "演示视频加载失败，请检查网络"
+    ) {
+        if (videoPreparing || urls.isEmpty()) return
         videoPreparing = true
-        Toast.makeText(activity, "正在准备演示视频…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, loadingText, Toast.LENGTH_SHORT).show()
         CoroutineScope(Dispatchers.IO).launch {
-            val file = runCatching { resolvePreviewVideo(activity.applicationContext) }.getOrNull()
+            val ctx = activity.applicationContext
+            val candidates = urls.flatMap { expandGitHubMirrors(it) }.distinct()
+            val cachedUrl = candidates.firstOrNull { cachedVideoFile(ctx, it) != null }
+            val ordered = if (cachedUrl != null) {
+                listOf(cachedUrl) + (candidates - cachedUrl)
+            } else {
+                runCatching { rankByLatency(candidates) }.getOrDefault(candidates)
+            }
+            val file = runCatching {
+                ordered.firstNotNullOfOrNull { url ->
+                    runCatching { resolvePreviewVideo(ctx, url) }
+                        .getOrNull()?.takeIf { it.length() > 0 }
+                }
+            }.getOrNull()
             withContext(Dispatchers.Main) {
                 videoPreparing = false
-                if (file != null && file.length() > 0) {
+                if (file != null) {
                     runCatching {
                         ActivityUtils.showVideoDialog(activity, file.toURI().toString())
                     }.onFailure { Log.w("VDisplaySettings", "show video dialog failed", it) }
                 } else {
-                    Toast.makeText(activity, "演示视频加载失败，请检查网络", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, failText, Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
 
+    /** 给 GitHub raw 地址补充常用镜像；非 GitHub 地址原样返回。 */
+    private fun expandGitHubMirrors(url: String): List<String> {
+        val prefix = "https://raw.githubusercontent.com/"
+        if (!url.startsWith(prefix)) return listOf(url)
+        val parts = url.removePrefix(prefix).split("/", limit = 4)
+        if (parts.size < 4) return listOf(url)
+        val user = parts[0]
+        val repo = parts[1]
+        val branch = parts[2]
+        val path = parts[3]
+        return listOf(
+            url,
+            "https://cdn.jsdelivr.net/gh/$user/$repo@$branch/$path",
+            "https://raw.gitmirror.com/$user/$repo/$branch/$path",
+            "https://ghfast.top/$url",
+            "https://ghproxy.net/$url",
+            "https://gh-proxy.com/$url",
+            "https://mirror.ghproxy.com/$url",
+        )
+    }
+
+    /** 并发 HEAD 测速，返回按延迟升序排列的地址；测速失败的排在最后。 */
+    private suspend fun rankByLatency(urls: List<String>): List<String> = coroutineScope {
+        urls.map { url ->
+            async(Dispatchers.IO) { url to probeLatency(url) }
+        }.awaitAll()
+            .sortedWith(compareBy({ it.second == null }, { it.second ?: Long.MAX_VALUE }))
+            .map { it.first }
+    }
+
+    /** HEAD 探测单个地址的耗时（毫秒）；失败返回 null。 */
+    private fun probeLatency(url: String): Long? = runCatching {
+        val start = System.nanoTime()
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "HEAD"
+        conn.connectTimeout = 1500
+        conn.readTimeout = 1500
+        conn.instanceFollowRedirects = true
+        try {
+            val code = conn.responseCode
+            if (code !in 200..399) return@runCatching null
+        } finally {
+            conn.disconnect()
+        }
+        (System.nanoTime() - start) / 1_000_000L
+    }.getOrNull()
+
+    private fun cachedVideoFile(context: Context, url: String): File? {
+        val dir = File(context.cacheDir, VIDEO_CACHE_DIR)
+        val file = File(dir, "${md5(url)}.mp4")
+        return file.takeIf { it.exists() && it.length() > 0 }
+    }
+
+    private fun playPreviewVideo(activity: Activity) {
+        // GitHub raw（自动展开镜像并测速选最快）+ GitLab 备用地址
+        playRemoteVideos(activity, listOf(PREVIEW_VIDEO_URL, PREVIEW_VIDEO_URL_BACKUP))
+    }
+
     /** 返回可直接播放的本地文件；网络不可用但有缓存时也返回缓存。 */
-    private fun resolvePreviewVideo(context: Context): File? {
+    private fun resolvePreviewVideo(context: Context, url: String): File? {
         val dir = File(context.cacheDir, VIDEO_CACHE_DIR)
         if (!dir.exists() && !dir.mkdirs()) return null
-        val key = md5(PREVIEW_VIDEO_URL)
+        val key = md5(url)
         val file = File(dir, "$key.mp4")
         val meta = File(dir, "$key.meta")
         val cached = file.exists() && file.length() > 0
@@ -154,14 +254,14 @@ object VDisplaySettings {
 
         if (cached) {
             // false=没变化 / null=校验失败(多半断网) → 都直接播本地；true=有更新才重新下载
-            when (checkRemoteVideo(meta, props)) {
+            when (checkRemoteVideo(meta, props, url)) {
                 true -> Unit
                 else -> return file
             }
         }
 
         val tmp = File(dir, "$key.tmp")
-        val newProps = downloadVideo(tmp) ?: return if (cached) file else null
+        val newProps = downloadVideo(tmp, url) ?: return if (cached) file else null
         if (!tmp.renameTo(file)) {
             tmp.delete()
             return if (cached) file else null
@@ -174,8 +274,8 @@ object VDisplaySettings {
      * HEAD 校验远端是否更新。
      * @return true=有更新 / false=未更新（含 304）/ null=校验失败（网络错误等）
      */
-    private fun checkRemoteVideo(meta: File, props: Map<String, String>): Boolean? = runCatching {
-        val conn = URL(PREVIEW_VIDEO_URL).openConnection() as HttpURLConnection
+    private fun checkRemoteVideo(meta: File, props: Map<String, String>, url: String): Boolean? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
         conn.requestMethod = "HEAD"
         conn.connectTimeout = VIDEO_CHECK_TIMEOUT_MS
         conn.readTimeout = VIDEO_CHECK_TIMEOUT_MS
@@ -207,8 +307,8 @@ object VDisplaySettings {
     }.getOrElse { null }
 
     /** 下载到临时文件；成功返回元信息（ETag/Last-Modified/长度/校验时间），失败返回 null。 */
-    private fun downloadVideo(tmp: File): Map<String, String>? = runCatching {
-        val conn = URL(PREVIEW_VIDEO_URL).openConnection() as HttpURLConnection
+    private fun downloadVideo(tmp: File, url: String): Map<String, String>? = runCatching {
+        val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = VIDEO_DOWNLOAD_TIMEOUT_MS
         conn.readTimeout = VIDEO_DOWNLOAD_TIMEOUT_MS
         if (conn.responseCode !in 200..299) {

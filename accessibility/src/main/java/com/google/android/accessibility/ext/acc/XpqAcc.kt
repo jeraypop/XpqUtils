@@ -15,6 +15,7 @@ import android.database.ContentObserver
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -24,11 +25,17 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.DynamicDrawableSpan
+import android.text.style.ImageSpan
+import android.text.style.UnderlineSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.Display
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.webkit.WebResourceRequest
@@ -55,6 +62,7 @@ import com.google.android.accessibility.ext.utils.MMKVUtil
 import com.google.android.accessibility.ext.shell.XpqAdbShell
 import com.google.android.accessibility.ext.shell.XpqSidecar
 import com.google.android.accessibility.ext.utils.NotificationUtilXpq
+import com.google.android.accessibility.ext.vdisplay.VDisplaySettings
 import com.google.android.accessibility.ext.utils.safecheck.OverlayPermissionHelper
 import com.google.android.accessibility.ext.utils.safecheck.TrustedClickReporter
 import com.google.android.accessibility.ext.window.DynamicIslandFloatWindow
@@ -1014,12 +1022,13 @@ object XpqAcc {
     ) {
         // 清单未声明无障碍服务（tools:node="remove" 或未注册）时，选项仍保留，但切换到无障碍模式会提示不支持
         val hasAccessibility = findAccessibilityServiceSubclass() != null
-        val items = arrayOf("无障碍模式", "WiFi 模式（Shizuku）", "WiFi 模式")
+        val items = arrayOf("无障碍模式", "WiFi 模式", "WiFi 模式（Shizuku）")
         val current = loadEngineMode().ordinal
 
-        // 第三项 = UiAutomation 引擎 + shell 走内置 ADB（与 Shizuku 模式同一套引擎，只是通道不同）
+        // 第二项 = UiAutomation 引擎 + shell 走内置 ADB（与 Shizuku 模式同一套引擎，只是通道不同）
         val builtinPreferred = XpqAdbShell.isPreferred(activity)
-        val currentIndex = if (builtinPreferred) 2 else current
+        // 无障碍(0) → 0；UiAutomation 时按是否内置 ADB 优先落 1（WiFi 模式）或 2（Shizuku）
+        val currentIndex = if (builtinPreferred) 1 else if (current == 0) 0 else 2
 
         // 选项下标 -> 实际引擎模式：只有第一项是无障碍，第二/第三项都是 UiAutomation
         fun indexToMode(index: Int): EngineMode =
@@ -1072,6 +1081,8 @@ object XpqAcc {
         }
 
         val density = activity.resources.displayMetrics.density
+        // 行内步骤 / 视频教程的按钮要跳系统页或外部链接，先把模式弹窗关掉；dialog 在下方创建，这里先占位
+        var modeDialogRef: AlertDialog? = null
         // 标题（当前模式名）保持在顶部并居中
         val headerView = TextView(activity).apply {
             text = items[currentIndex]
@@ -1081,9 +1092,62 @@ object XpqAcc {
             setTextColor(0xFF212121.toInt())
             setPadding(
                 (20 * density).toInt(),
-                (18 * density).toInt(),
+                (11 * density).toInt(),
                 (20 * density).toInt(),
-                (4 * density).toInt()
+                (11 * density).toInt()
+            )
+        }
+        // 标题栏右侧固定「视频教程」入口：不随内容滚动、始终在顶部可见。
+        // 胶囊样式（浅蓝底 + 蓝色描边圆角），更像可点按钮，与标题垂直居中对齐。
+        // 点击先关掉本弹窗再打开教程链接，避免弹窗盖在教程页面上。
+        val videoTutorialBtn = TextView(activity).apply {
+            text = "视频教程"
+            textSize = 12f
+            setTextColor(0xFF1A73E8.toInt())
+            gravity = Gravity.CENTER
+            setPadding(
+                (8 * density).toInt(), (4 * density).toInt(),
+                (8 * density).toInt(), (4 * density).toInt()
+            )
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12 * density
+                setColor(0xFFE8F0FE.toInt())
+                setStroke((1 * density).toInt().coerceAtLeast(1), 0xFF1A73E8.toInt())
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                modeDialogRef?.dismiss()
+                // 与虚拟屏演示视频同一套逻辑：下载缓存到本地，再用内置播放器弹窗播放；
+                // GitHub / GitLab 两个地址互备，前一个失效自动换下一个
+                VDisplaySettings.playRemoteVideos(
+                    activity,
+                    listOf(
+                        "https://raw.githubusercontent.com/miaoqidong/sendMsg/main/3moshi.mp4",
+                        "https://gitlab.com/mytiper/send/-/raw/master/public/3moshi.mp4"
+                    ),
+                    "正在准备视频教程…",
+                    "视频教程加载失败，请检查网络"
+                )
+            }
+        }
+        // 标题保持居中，教程按钮叠在右上角（居中标题两侧留白足够，不会重叠）
+        val headerBar = FrameLayout(activity).apply {
+            addView(
+                headerView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(
+                videoTutorialBtn,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    marginEnd = (8 * density).toInt()
+                }
             )
         }
         // 说明文字放在选项列表和开关的下方（底部），不再占标题区
@@ -1115,16 +1179,14 @@ object XpqAcc {
         val builtinDesc = "为什么引入该模式：" +
                 "\n一句话：功能更强大和降低被检测到的概率" +
                 "\n与 WiFi 模式（Shizuku）效果一样"
-        // 行内步骤区的操作按钮要跳系统页 / 弹授权框，先把模式弹窗关掉；dialog 在下方创建，这里先占位
-        var modeDialogRef: AlertDialog? = null
         fun renderMode(index: Int) {
-            val builtin = index == 2
+            val builtin = index == 1
             // 顶部标题始终显示当前选中项
             headerView.text = items[index]
-            // 第三项与 Shizuku 模式共用同一套开关（引擎相同），额外多一个配对面板
+            // 第二项（WiFi 模式）与 Shizuku 模式共用同一套开关（引擎相同），额外多一个配对面板
             switchPanelRef?.visibility = if (index == 0) View.GONE else View.VISIBLE
             builtinPanelRef?.visibility = if (builtin) View.VISIBLE else View.GONE
-            shizukuPanelRef?.visibility = if (index == 1) View.VISIBLE else View.GONE
+            shizukuPanelRef?.visibility = if (index == 2) View.VISIBLE else View.GONE
 
             val mode = indexToMode(index)
             titleView.setOnClickListener(null)
@@ -1244,17 +1306,80 @@ object XpqAcc {
             })
             // 微信 <= 8.0.80（或未安装/读不到版本）时整条隐藏，包括右侧「？」帮助按钮
             if (showA11ySelectToSpeakTip) {
-                addView(
-                    buildTitleRow(
-                        TextView(activity).apply {
-                            text = a11yDescText2
-                            textSize = 14f
-                            setTextColor(0xFF212121.toInt())
-                        },
-                        buildHelpDot("为何需要 随选朗读", showSelectToSpeakHelp),
-                        showSelectToSpeakHelp
-                    )
+                // 「？」以内联 ImageSpan 紧跟文字末尾：随文本自动换行贴到最后一行「随选朗读」右侧，
+                // 不用横向 LinearLayout（长文案/大字体下会把图标推远甚至挤出右边界被裁剪）
+                val dotSize = (18 * density).toInt()
+                val inlineDot = object : Drawable() {
+                    private val stroke = (1 * density).coerceAtLeast(1f)
+                    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFF1A73E8.toInt()
+                        textAlign = Paint.Align.CENTER
+                        textSize = 12f * activity.resources.displayMetrics.scaledDensity
+                    }
+                    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = stroke
+                        color = 0xFF1A73E8.toInt()
+                    }
+
+                    init {
+                        setBounds(0, 0, dotSize, dotSize)
+                    }
+
+                    override fun draw(canvas: Canvas) {
+                        val b = bounds
+                        val r = (b.width().coerceAtMost(b.height()) / 2f) - stroke / 2f
+                        canvas.drawCircle(b.exactCenterX(), b.exactCenterY(), r, ringPaint)
+                        val baseline = b.exactCenterY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                        canvas.drawText("?", b.exactCenterX(), baseline, textPaint)
+                    }
+
+                    override fun setAlpha(alpha: Int) {
+                        textPaint.alpha = alpha
+                        ringPaint.alpha = alpha
+                    }
+
+                    override fun setColorFilter(colorFilter: ColorFilter?) {
+                        textPaint.colorFilter = colorFilter
+                        ringPaint.colorFilter = colorFilter
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+                }
+                val tip = SpannableString("$a11yDescText2 ")
+                tip.setSpan(
+                    ImageSpan(inlineDot, DynamicDrawableSpan.ALIGN_CENTER),
+                    tip.length - 1,
+                    tip.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
+                // 「随选朗读」加下划线，突出这是一个可点的帮助入口
+                val stsStart = a11yDescText2.indexOf("随选朗读")
+                if (stsStart >= 0) {
+                    tip.setSpan(
+                        UnderlineSpan(),
+                        stsStart,
+                        stsStart + "随选朗读".length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+                addView(TextView(activity).apply {
+                    text = tip
+                    textSize = 14f
+                    setTextColor(0xFF212121.toInt())
+                    setPadding(0, (4 * density).toInt(), 0, (4 * density).toInt())
+                    isClickable = true
+                    isFocusable = true
+                    val outValue = TypedValue()
+                    if (activity.theme.resolveAttribute(
+                            android.R.attr.selectableItemBackground, outValue, true
+                        ) && outValue.resourceId != 0
+                    ) {
+                        setBackgroundResource(outValue.resourceId)
+                    }
+                    setOnClickListener { showSelectToSpeakHelp() }
+                })
             }
             visibility = View.GONE
         }
@@ -1409,8 +1534,10 @@ object XpqAcc {
                 android.provider.Settings.ACTION_SETTINGS
             )
         }
-        // 开发者选项是否已开启（关闭状态下进 DevelopmentSettings 会进不去，只能先去「关于手机」连点版本号）
-        val devOptionsEnabled = runCatching {
+        // 开发者选项是否已开启（关闭状态下进 DevelopmentSettings 会进不去，只能先去「关于手机」连点版本号）。
+        // 必须每次点击时现查：模式弹窗现在不会因跳设置而关闭，用户去开启后回来再点「开始配对」，
+        // 若沿用弹窗创建时的旧值会一直判为未开启、又被踢回「关于手机」页。
+        fun isDevOptionsEnabled(): Boolean = runCatching {
             android.provider.Settings.Global.getInt(
                 activity.contentResolver,
                 android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0
@@ -1429,7 +1556,7 @@ object XpqAcc {
                 .canNotify(activity)
 
             fun goPairSettings() {
-                if (devOptionsEnabled) {
+                if (isDevOptionsEnabled()) {
                     openWirelessDebuggingSettings()
                 } else {
                     AliveUtils.toast(msg = "请先在「关于手机」里连点版本号 7 次开启开发者选项，再回来点一次")
@@ -1867,6 +1994,8 @@ object XpqAcc {
             val actionLabel: String? = null,
             val action: (() -> Unit)? = null,
             val extraLink: Pair<String, () -> Unit>? = null,
+            // 主操作按钮上方的附加操作按钮（label to onClick）
+            val extraAction: Pair<String, () -> Unit>? = null,
             val detect: () -> Boolean,
         )
 
@@ -2046,11 +2175,19 @@ object XpqAcc {
                     s.links.forEach { (label, url) ->
                         labels.addView(linkText(label) { openUrl(url) })
                     }
+                    s.extraAction?.let { (label, onClick) ->
+                        labels.addView(
+                            actionPill(label) { onClick() },
+                            LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { topMargin = (8 * density).toInt() }
+                        )
+                    }
                     s.actionLabel?.let { label ->
                         labels.addView(
                             actionPill(label) {
-                                // 跳系统页 / 弹授权框前先收起模式弹窗，免得挡住
-                                modeDialogRef?.dismiss()
+                                // 不关闭模式弹窗：跳系统页 / 弹授权框后回来仍停留在步骤清单
                                 s.action?.invoke()
                             },
                             LinearLayout.LayoutParams(
@@ -2134,6 +2271,13 @@ object XpqAcc {
                 action = {
                     openSystemSettings(
                         android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                        android.provider.Settings.ACTION_SETTINGS
+                    )
+                },
+                // 开发者选项未开启时上面的入口部分机型跳不过去，额外提供直达「关于手机」页的按钮
+                extraAction = "打开「关于手机」界面" to {
+                    openSystemSettings(
+                        android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS,
                         android.provider.Settings.ACTION_SETTINGS
                     )
                 },
@@ -2275,7 +2419,7 @@ object XpqAcc {
                 (20 * density).toInt(), (4 * density).toInt(),
                 (20 * density).toInt(), (8 * density).toInt()
             )
-            visibility = if (currentIndex == 2) View.VISIBLE else View.GONE
+            visibility = if (currentIndex == 1) View.VISIBLE else View.GONE
             addView(guideRow)
             addView(
                 wifiStepsView,
@@ -2335,7 +2479,7 @@ object XpqAcc {
         }
         val shizukuPanel = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = if (currentIndex == 1) View.VISIBLE else View.GONE
+            visibility = if (currentIndex == 2) View.VISIBLE else View.GONE
             addView(shizukuRow)
             // 与上面的标题行同一左边距（这个面板本身没有 padding，行内是 20dp）
             addView(
@@ -2423,8 +2567,8 @@ object XpqAcc {
 
         // 锁定浅色主题：单选列表/按钮/链接色全部固定，不随系统暗黑模式变化（见 titleView 处注释）
         val dialog = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-            // 标题（模式名）固定在顶部居中；说明文字在 customPanel 底部
-            .setCustomTitle(headerView)
+            // 标题（模式名）固定在顶部居中，右侧带「视频教程」入口；说明文字在 customPanel 底部
+            .setCustomTitle(headerBar)
             .setView(panelFrame)
             .setSingleChoiceItems(items, currentIndex) { _, which ->
                 selected = which
@@ -2439,12 +2583,12 @@ object XpqAcc {
                     AliveUtils.toast(msg = "当前版本不支持无障碍模式")
                     return@setPositiveButton
                 }
-                // 第三项 = 内置 ADB 优先；其它两项关闭该偏好，避免上次选择残留。
+                // 第二项 = 内置 ADB 优先；其它两项关闭该偏好，避免上次选择残留。
                 // ⚠ 离开内置 ADB 时必须**先断开旧 UiAutomation、再把偏好置 false**：
                 //   反注册经 SidecarBinderWrapper 发出，而偏好一改就会 fallback 到 Shizuku 通道；
                 //   setPreferred(false) 还会在后台回收 Sidecar —— 两者都会让反注册静默失败，
                 //   system_server 里残留 UiAutomation 注册（之后任何通道再注册都报 already registered）。
-                if (selected == 2) {
+                if (selected == 1) {
                     XpqAdbShell.setPreferred(activity, true)
                 } else {
                     // 同步断开：一次 binder 往返，确保反注册在 Sidecar 被回收之前完成
@@ -2774,6 +2918,9 @@ object XpqAcc {
             .setPositiveButton("去开启") { _, _ ->
                 openAccessibilityDetails(activity, SELECTTOSPEAK)
             }
+            .setNeutralButton("检测随选朗读") { _, _ ->
+                showLocalSelectToSpeakInfo(activity)
+            }
             .setNegativeButton("取消"){ _, _ ->
                 //viewUrl()
             }
@@ -2789,7 +2936,82 @@ object XpqAcc {
         val btnColor = 0xFF212121.toInt()
         runCatching {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(btnColor)
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(btnColor)
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(btnColor)
+        }
+    }
+
+    /**
+     * 展示本机已安装 / 已开启的「随选朗读」(SelectToSpeak) 无障碍服务信息。
+     * 查不到列表、未安装、未开启分别给出对应提示，查询异常不会崩溃。
+     */
+    @JvmStatic
+    fun showLocalSelectToSpeakInfo(activity: Activity) {
+        val am = runCatching {
+            activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        }.getOrNull()
+
+        // null 表示查询失败；空列表表示查询成功但本机没有随选朗读
+        val installed = if (am == null) null else runCatching {
+            am.getInstalledAccessibilityServiceList().orEmpty().filter { info ->
+                val si = info.resolveInfo?.serviceInfo ?: return@filter false
+                val flat = ComponentName(si.packageName, si.name).flattenToString()
+                flat.equals(SELECTTOSPEAK, ignoreCase = true) ||
+                    si.name.endsWith("SelectToSpeakService")
+            }
+        }.getOrNull()
+
+        val msg = when {
+            installed == null ->
+                "未能获取本机无障碍服务列表（可能被系统限制）。\n请手动打开 系统设置 → 无障碍 查看「随选朗读」"
+            installed.isEmpty() ->
+                "本机未找到系统的「随选朗读」无障碍服务。\n\n可能未安装随选朗读（TalkBack），或该功能被系统裁剪。"
+            else -> {
+                val enabled = runCatching {
+                    am!!.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                        .orEmpty()
+                        .mapNotNull { it.resolveInfo?.serviceInfo }
+                        .map { ComponentName(it.packageName, it.name).flattenToString() }
+                }.getOrDefault(emptyList())
+                installed.joinToString("\n\n") { info ->
+                    val si = info.resolveInfo.serviceInfo
+                    val flat = ComponentName(si.packageName, si.name).flattenToString()
+                    val label = runCatching {
+                        info.resolveInfo.loadLabel(activity.packageManager)?.toString()
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "随选朗读"
+                    // 所属软件的名称（包级 application label），与上面的服务名称分开单独一行展示
+                    val appLabel = runCatching {
+                        val ai = activity.packageManager.getApplicationInfo(si.packageName, 0)
+                        activity.packageManager.getApplicationLabel(ai)?.toString()
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "未知"
+                    val version = runCatching {
+                        activity.packageManager.getPackageInfo(si.packageName, 0).versionName
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "未知"
+                    val state = if (enabled.any { it.equals(flat, ignoreCase = true) }) "已开启" else "未开启"
+                    "名称：$label\n所属软件：$appLabel\n包名：${si.packageName}\n组件：$flat\n版本：$version\n状态：$state"
+                }
+            }
+        }
+
+        val dialog = AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+            .setTitle("本机随选朗读")
+            .setMessage(msg)
+            .setPositiveButton("去开启") { _, _ ->
+                openAccessibilityDetails(activity, SELECTTOSPEAK)
+            }
+            .setNeutralButton("知道了", null)
+            .create()
+        // 与上面弹窗一致：禁用强制深色、锁深色按钮文字，避免部分 ROM 浅底浅字
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                dialog.window?.decorView?.isForceDarkAllowed = false
+            }
+        }
+        dialog.show()
+        runCatching {
+            val btnColor = 0xFF212121.toInt()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(btnColor)
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(btnColor)
         }
     }
 
