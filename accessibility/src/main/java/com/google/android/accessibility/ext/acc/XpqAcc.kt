@@ -1127,7 +1127,7 @@ object XpqAcc {
                         "https://raw.githubusercontent.com/miaoqidong/sendMsg/main/3moshi.mp4",
                         "https://gitlab.com/mytiper/send/-/raw/master/public/3moshi.mp4"
                     ),
-                    "正在准备视频教程…",
+                    "为了避免播放卡顿，正在缓存视频教程…",
                     "视频教程加载失败，请检查网络"
                 )
             }

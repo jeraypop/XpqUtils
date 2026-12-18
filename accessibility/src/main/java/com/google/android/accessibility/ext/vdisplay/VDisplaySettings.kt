@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.SpannableString
 import android.text.Spanned
@@ -16,6 +19,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -33,6 +37,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 虚拟屏设置：总开关 + 锁屏时是否解锁主屏 + 是否显示预览。
@@ -134,28 +140,64 @@ object VDisplaySettings {
     fun playRemoteVideo(
         activity: Activity,
         url: String,
-        loadingText: String = "正在准备演示视频…",
+        loadingText: String = "为了避免播放卡顿，正在缓存视频教程…",
         failText: String = "演示视频加载失败，请检查网络"
     ) {
         playRemoteVideos(activity, listOf(url), loadingText, failText)
     }
 
+    /** 下载被用户取消时抛出，用于区分「取消」与「地址失败」（后者要换下一个地址）。 */
+    private class VideoCanceledException : Exception()
+
     /**
      * 多地址版：GitHub raw 地址会自动展开出常用镜像（jsDelivr / gitmirror / ghproxy 等），
      * 并发测速后按延迟从快到慢依次尝试，失败自动换下一个，任一成功即播放；
      * 若某个地址已有本地缓存则优先直接用它（不再测速）。
+     * 下载/准备期间显示带进度和已缓存大小的提示对话框，可点「取消」中止。
      */
     @JvmStatic
     @JvmOverloads
     fun playRemoteVideos(
         activity: Activity,
         urls: List<String>,
-        loadingText: String = "正在准备演示视频…",
+        loadingText: String = "为了避免播放卡顿，正在缓存视频教程…",
         failText: String = "演示视频加载失败，请检查网络"
     ) {
         if (videoPreparing || urls.isEmpty()) return
         videoPreparing = true
-        Toast.makeText(activity, loadingText, Toast.LENGTH_SHORT).show()
+
+        val canceled = AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        val density = activity.resources.displayMetrics.density
+        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isIndeterminate = true
+        }
+        val statusView = TextView(activity).apply {
+            text = "$loadingText\n正在检测最快的线路…"
+            textSize = 14f
+            setTextColor(0xFF212121.toInt())
+        }
+        val box = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * density).toInt(), (16 * density).toInt(), (20 * density).toInt(), (4 * density).toInt())
+            addView(statusView)
+            addView(
+                progressBar,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (8 * density).toInt()
+                ).apply { topMargin = (12 * density).toInt() }
+            )
+        }
+        val loadingDialog = AlertDialog.Builder(activity)
+            .setView(box)
+            .setNegativeButton("取消") { _, _ -> canceled.set(true) }
+            .setOnCancelListener { canceled.set(true) }
+            .setCancelable(false)
+            .create()
+        runCatching { loadingDialog.show() }
+
         CoroutineScope(Dispatchers.IO).launch {
             val ctx = activity.applicationContext
             val candidates = urls.flatMap { expandGitHubMirrors(it) }.distinct()
@@ -165,14 +207,55 @@ object VDisplaySettings {
             } else {
                 runCatching { rankByLatency(candidates) }.getOrDefault(candidates)
             }
-            val file = runCatching {
-                ordered.firstNotNullOfOrNull { url ->
-                    runCatching { resolvePreviewVideo(ctx, url) }
-                        .getOrNull()?.takeIf { it.length() > 0 }
+
+            var lastUiAt = 0L
+            var file: File? = null
+            for (url in ordered) {
+                if (canceled.get()) break
+                var attemptStartAt = 0L
+                val onProgress: (Long, Long) -> Unit = { downloaded, total ->
+                    if (attemptStartAt == 0L) attemptStartAt = SystemClock.elapsedRealtime()
+                    val now = SystemClock.elapsedRealtime()
+                    val finished = total > 0 && downloaded >= total
+                    if (now - lastUiAt >= 150 || finished) {
+                        lastUiAt = now
+                        val elapsed = (now - attemptStartAt).coerceAtLeast(1L)
+                        val percent = if (total > 0) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else -1
+                        val speed = formatBytes(downloaded * 1000L / elapsed)
+                        val cachedText = if (total > 0) {
+                            "已缓存 ${formatBytes(downloaded)} / ${formatBytes(total)}（$percent%）· $speed/s"
+                        } else {
+                            "已缓存 ${formatBytes(downloaded)} · $speed/s"
+                        }
+                        mainHandler.post {
+                            if (!canceled.get() && loadingDialog.isShowing) {
+                                statusView.text = cachedText
+                                if (percent >= 0) {
+                                    progressBar.isIndeterminate = false
+                                    progressBar.progress = percent
+                                } else {
+                                    progressBar.isIndeterminate = true
+                                }
+                            }
+                        }
+                    }
                 }
-            }.getOrNull()
+                val resolved = try {
+                    resolvePreviewVideo(ctx, url, { canceled.get() }, onProgress)
+                } catch (e: VideoCanceledException) {
+                    break
+                } catch (e: Throwable) {
+                    null
+                }
+                if (resolved != null && resolved.length() > 0) {
+                    file = resolved
+                    break
+                }
+            }
             withContext(Dispatchers.Main) {
                 videoPreparing = false
+                runCatching { if (loadingDialog.isShowing) loadingDialog.dismiss() }
+                if (canceled.get()) return@withContext
                 if (file != null) {
                     runCatching {
                         ActivityUtils.showVideoDialog(activity, file.toURI().toString())
@@ -182,6 +265,12 @@ object VDisplaySettings {
                 }
             }
         }
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+        else -> "${bytes} B"
     }
 
     /** 给 GitHub raw 地址补充常用镜像；非 GitHub 地址原样返回。 */
@@ -243,7 +332,12 @@ object VDisplaySettings {
     }
 
     /** 返回可直接播放的本地文件；网络不可用但有缓存时也返回缓存。 */
-    private fun resolvePreviewVideo(context: Context, url: String): File? {
+    private fun resolvePreviewVideo(
+        context: Context,
+        url: String,
+        isCanceled: () -> Boolean = { false },
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> }
+    ): File? {
         val dir = File(context.cacheDir, VIDEO_CACHE_DIR)
         if (!dir.exists() && !dir.mkdirs()) return null
         val key = md5(url)
@@ -261,7 +355,7 @@ object VDisplaySettings {
         }
 
         val tmp = File(dir, "$key.tmp")
-        val newProps = downloadVideo(tmp, url) ?: return if (cached) file else null
+        val newProps = downloadVideo(tmp, url, isCanceled, onProgress) ?: return if (cached) file else null
         if (!tmp.renameTo(file)) {
             tmp.delete()
             return if (cached) file else null
@@ -307,7 +401,12 @@ object VDisplaySettings {
     }.getOrElse { null }
 
     /** 下载到临时文件；成功返回元信息（ETag/Last-Modified/长度/校验时间），失败返回 null。 */
-    private fun downloadVideo(tmp: File, url: String): Map<String, String>? = runCatching {
+    private fun downloadVideo(
+        tmp: File,
+        url: String,
+        isCanceled: () -> Boolean = { false },
+        onProgress: (downloaded: Long, total: Long) -> Unit = { _, _ -> }
+    ): Map<String, String>? = runCatching {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = VIDEO_DOWNLOAD_TIMEOUT_MS
         conn.readTimeout = VIDEO_DOWNLOAD_TIMEOUT_MS
@@ -315,7 +414,21 @@ object VDisplaySettings {
             tmp.delete()
             return@runCatching null
         }
-        conn.inputStream.use { input -> tmp.outputStream().use { output -> input.copyTo(output) } }
+        val total = conn.contentLength.toLong().coerceAtLeast(0L)
+        conn.inputStream.use { input ->
+            tmp.outputStream().use { output ->
+                val buffer = ByteArray(16 * 1024)
+                var downloaded = 0L
+                while (true) {
+                    if (isCanceled()) throw VideoCanceledException()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    downloaded += count
+                    onProgress(downloaded, total)
+                }
+            }
+        }
         mapOf(
             "etag" to conn.getHeaderField("ETag").orEmpty(),
             "lastModified" to conn.getHeaderField("Last-Modified").orEmpty(),
@@ -324,6 +437,7 @@ object VDisplaySettings {
         )
     }.getOrElse {
         tmp.delete()
+        if (it is VideoCanceledException) throw it
         null
     }
 
