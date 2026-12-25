@@ -50,6 +50,8 @@
     </queries>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17 本地网络保护：无线调试 mDNS 发现需要本地网络权限 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- 内置 ADB 的端口自动发现：自建 mDNS 需要 MulticastLock 才能收到组播 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

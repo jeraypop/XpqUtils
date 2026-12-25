@@ -1546,6 +1546,33 @@ object XpqAcc {
         // 配对：两种填码方式 —— 通知栏（兼容性好）/ 悬浮窗（部分 ROM 上会被设置页挡住）。
         // 系统配对弹窗一离开设置就结束配对服务，所以必须先把填码入口准备好，再跳设置。
         fun startPairingFlow() {
+            // Android 17 起 mDNS 发现需要本地网络运行时权限；
+            // 未授权时 NsdManager 会反复弹出系统设备选择框，这里在配对前显式申请一次。
+            if (Build.VERSION.SDK_INT >= 37) {
+                val localNetPerm = "android.permission.ACCESS_LOCAL_NETWORK"
+                if (activity.checkSelfPermission(localNetPerm) != PackageManager.PERMISSION_GRANTED) {
+                    AliveUtils.toast(msg = "请允许「本地网络」权限，开启后会自动继续配对")
+                    runCatching { activity.requestPermissions(arrayOf(localNetPerm), 0x5052) }
+                    val handler = Handler(Looper.getMainLooper())
+                    val deadline = android.os.SystemClock.uptimeMillis() + 60_000L
+                    handler.postDelayed(object : Runnable {
+                        override fun run() {
+                            if (activity.checkSelfPermission(localNetPerm) ==
+                                PackageManager.PERMISSION_GRANTED
+                            ) {
+                                startPairingFlow()
+                                return
+                            }
+                            if (android.os.SystemClock.uptimeMillis() > deadline) {
+                                AliveUtils.toast(msg = "没有拿到本地网络权限，无法自动发现配对端口，可在系统设置中开启")
+                                return
+                            }
+                            handler.postDelayed(this, 500L)
+                        }
+                    }, 500L)
+                    return
+                }
+            }
             if (XpqAdbShell.isConnected()) {
                 AliveUtils.toast(msg = "已配对并连接，不用重复配对")
                 return
@@ -2314,7 +2341,7 @@ object XpqAcc {
                 body = "点下方「开始配对」按钮。",
                 actionLabel = "开始配对",
                 action = { startPairingFlow() },
-                detect = { XpqAdbShell.isConnected() },
+                detect = { XpqAdbShell.hasPairedBefore(activity) || XpqAdbShell.isConnected() },
             ),
             InlineStep(
                 title = "自动连接",
@@ -2366,10 +2393,15 @@ object XpqAcc {
 
         // 「打开WiFi设置界面」行：标题 + 说明 + 右侧状态标记（✓ / ×）；点行就地展开 / 收起步骤清单
         val guideStatus = buildStatusBadge()
-        fun wifiGuideReady(): Boolean = globalOn(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED) &&
-                globalOn(Settings.Global.ADB_ENABLED) &&
-                globalOn("adb_wifi_enabled") &&
-                XpqAdbShell.isConnected()
+        // 第 3 项仍按无线调试开关显示完成状态；
+        // 顶部状态允许「无线调试已开启」或「曾经配对过」，且不强制要求当前已连接。
+        fun wifiGuideReady(): Boolean {
+            val paired = XpqAdbShell.hasPairedBefore(activity)
+            return globalOn(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED) &&
+                    globalOn(Settings.Global.ADB_ENABLED) &&
+                    (globalOn("adb_wifi_enabled") || paired) &&
+                    (paired || XpqAdbShell.isConnected())
+        }
         fun refreshGuideSwitch() {
             renderStatus(guideStatus, wifiGuideReady())
         }

@@ -29,6 +29,8 @@ object XpqAdbShell {
     private const val KEY_PAIR_PORT = "pair_port"
     /** 连接端口：无线调试主页显示的「IP 地址和端口」，与配对端口不同。 */
     private const val KEY_CONNECT_PORT = "connect_port"
+    /** 是否成功配对过（配对成功写入，连接成功也会兜底写入）。 */
+    private const val KEY_PAIRED = "paired"
     /** TCP 模式开关：adbd 固定监听 [DEFAULT_TCP_PORT]，之后重连不需要 WiFi。 */
     private const val KEY_TCP_MODE = "tcp_mode"
     /** 自定义 TCP 端口（留空 = 默认 5555）。 */
@@ -80,6 +82,7 @@ object XpqAdbShell {
         val b = KadbShellBridge(context.applicationContext, host, port)
         val ok = b.pair(code)
         if (ok) {
+            prefs(context).edit().putBoolean(KEY_PAIRED, true).apply()
             lastPairErrorKind = null
             lastError = null
         } else {
@@ -271,6 +274,7 @@ object XpqAdbShell {
         if (ok) {
             rememberHost(context, host, savedPairPort(context))
             rememberConnectPort(context, port)
+            prefs(context).edit().putBoolean(KEY_PAIRED, true).apply()
         }
         Log.i(TAG, "connect $host:$port -> $ok")
         return ok
@@ -288,6 +292,11 @@ object XpqAdbShell {
 
     @JvmStatic
     fun isConnected(): Boolean = bridge?.isConnected() == true
+
+    /** 是否曾经配对/连接成功过（旧版本没有 paired 标记时用已保存的连接端口兜底）。 */
+    @JvmStatic
+    fun hasPairedBefore(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PAIRED, false) || savedConnectPort(context) > 0
 
     /**
      * 供库内通道调用：已连接直接返回 true；否则尝试一次自动重连
