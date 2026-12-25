@@ -106,12 +106,19 @@ object ForegroundWindowUtils {
             }
         }
 
-        return candidateWindow?.root?.packageName?.toString()
-            ?: windows
-                .asSequence()
-                .filter { it.type !in blackTypeList }
-                .mapNotNull { it.root?.packageName?.toString() }
-                .firstOrNull()
+        val candidatePkg = runCatching { candidateWindow?.root?.packageName?.toString() }.getOrNull()
+        if (!candidatePkg.isNullOrEmpty()) return candidatePkg
+        // 兜底只尝试活跃/焦点窗口与最后一个非黑名单窗口，避免对所有窗口逐个查询 root 导致卡顿
+        val fallbackCandidates = LinkedHashSet<AccessibilityWindowInfo>()
+        windows.firstOrNull {
+            it.type !in blackTypeList && (it.isActive || it.isFocused)
+        }?.let { fallbackCandidates.add(it) }
+        windows.lastOrNull { it.type !in blackTypeList }?.let { fallbackCandidates.add(it) }
+        for (window in fallbackCandidates) {
+            val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull()
+            if (!pkg.isNullOrEmpty()) return pkg
+        }
+        return null
     }
 
     /** 判断焦点窗口是否变化（防抖 + 滚动结束延迟） */

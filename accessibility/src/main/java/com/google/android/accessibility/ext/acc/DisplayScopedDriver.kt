@@ -49,18 +49,24 @@ class DisplayScopedDriver(
     override fun rootInActiveWindow(): AccessibilityNodeInfo? {
         val windows = windowsProvider(displayId)
         if (windows.isEmpty()) return null
-        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+        val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
         // 虚拟屏上的活动窗口在无障碍里可能只标 focused=true、active=false（OWN_FOCUS 屏），
         // 所以不能只看 isActive；再按焦点、面积（全屏窗口）兜底，避免选到小浮层。
-        val target = apps.firstOrNull { it.isActive }
-            ?: apps.firstOrNull { it.isFocused }
-            ?: apps.maxByOrNull {
-                val rect = android.graphics.Rect()
-                it.getBoundsInScreen(rect)
-                rect.width() * rect.height()
-            }
-            ?: windows.lastOrNull()
-        return target?.root
+        // 选目标只使用窗口元数据，不对所有窗口预先取 root；按优先级逐个懒取，取到即返回。
+        val candidates = LinkedHashSet<AccessibilityWindowInfo>()
+        apps.firstOrNull { it.isActive }?.let { candidates.add(it) }
+        apps.firstOrNull { it.isFocused }?.let { candidates.add(it) }
+        apps.maxByOrNull {
+            val rect = android.graphics.Rect()
+            it.getBoundsInScreen(rect)
+            rect.width() * rect.height()
+        }?.let { candidates.add(it) }
+        windows.lastOrNull()?.let { candidates.add(it) }
+        for (candidate in candidates) {
+            val root = runCatching { candidate.root }.getOrNull()
+            if (root != null) return root
+        }
+        return null
     }
 
     override fun windows(): List<AccessibilityWindowInfo> = windowsProvider(displayId)

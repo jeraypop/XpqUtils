@@ -447,12 +447,27 @@ object InvisibleAutomation {
                 }
             }
 
+            // 诊断只打印窗口元数据，不对每个窗口调用 root，避免无关/无响应窗口拖慢兜底路径
             wins?.forEachIndexed { i, w ->
-                val r = runCatching { w.root }.getOrNull()
-                diag("  window[$i] isActive=${w.isActive} hasRoot=${r != null}")
+                diag("  window[$i] type=${w.type} isActive=${w.isActive} isFocused=${w.isFocused}")
             }
-            val fromWin = wins?.firstOrNull { it.isActive }?.root
-                ?: wins?.firstOrNull()?.root
+            // 按优先级懒取 root：活跃应用窗口 → 焦点应用窗口 → 首个窗口
+            val candidates = ArrayList<AccessibilityWindowInfo>()
+            fun addCandidate(w: AccessibilityWindowInfo?) {
+                if (w != null && candidates.none { it.id == w.id }) candidates.add(w)
+            }
+            wins?.firstOrNull {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive
+            }?.let { addCandidate(it) }
+            wins?.firstOrNull {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isFocused
+            }?.let { addCandidate(it) }
+            wins?.firstOrNull()?.let { addCandidate(it) }
+            var fromWin: AccessibilityNodeInfo? = null
+            for (candidate in candidates) {
+                fromWin = runCatching { candidate.root }.getOrNull()
+                if (fromWin != null) break
+            }
             if (fromWin != null) diag("getRoot: 从 windows 命中 ✅")
             else diag("getRoot: windows 也无可用 root ❌", Log.WARN)
             fromWin
