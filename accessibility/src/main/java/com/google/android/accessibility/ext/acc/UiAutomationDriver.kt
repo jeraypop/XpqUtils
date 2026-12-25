@@ -185,6 +185,9 @@ object UiAutomationDriver : AccDriver {
         InvisibleAutomation.setOnAccessibilityEventListener(listener)
     }
 
+    /** UiAutomation 通道截图：系统侧 IAccessibilityServiceConnection 捕获，详见 [InvisibleAutomation.takeScreenshotResult]。 */
+    override fun takeScreenshot(): ScreenshotResult = InvisibleAutomation.takeScreenshotResult()
+
     /** GestureDescription → 轨迹点列表（PathMeasure 采样 path），返回 (轨迹点, 时长ms)。 */
     private fun gestureToPoints(g: GestureDescription): Pair<List<PointF>, Long> {
         val points = mutableListOf<PointF>()

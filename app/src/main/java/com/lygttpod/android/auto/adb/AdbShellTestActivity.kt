@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -191,6 +192,74 @@ class AdbShellTestActivity : Activity() {
                         if (n == null) "✗ root=null（UiAutomation 通道未连接）"
                         else "root pkg=${n.packageName} class=${n.className}"
                     )
+                }
+            }
+        )
+        root.addView(
+            button("截图自检（当前通道）") {
+                runAsync {
+                    val acc = com.google.android.accessibility.ext.acc.XpqAcc
+                    Log.e("ScreenShotTest", "mode=${acc.mode} connected=${acc.isConnected}")
+                    for (i in 1..2) {
+                        val start = android.os.SystemClock.elapsedRealtime()
+                        val r = acc.takeScreenshot()
+                        val cost = android.os.SystemClock.elapsedRealtime() - start
+                        if (r.isSuccess) {
+                            val bmp = r.bitmap!!
+                            val center = bmp.getPixel(bmp.width / 2, bmp.height / 2)
+                            val quarter = bmp.getPixel(bmp.width / 4, bmp.height / 4)
+                            val msg = "try#$i OK ${bmp.width}x${bmp.height} cost=${cost}ms " +
+                                    "center=0x${Integer.toHexString(center)} " +
+                                    "quarter=0x${Integer.toHexString(quarter)} config=${bmp.config}"
+                            Log.e("ScreenShotTest", "mode=${acc.mode} $msg")
+                            log("截图#$i ✓ ${bmp.width}x${bmp.height} ${cost}ms center=0x${Integer.toHexString(center)}")
+                        } else {
+                            val msg = "try#$i FAIL code=${r.errorCode} err=${r.error} cost=${cost}ms"
+                            Log.e("ScreenShotTest", "mode=${acc.mode} $msg")
+                            log("截图#$i ✗ code=${r.errorCode} ${r.error} (${cost}ms)")
+                        }
+                        if (i == 1) Thread.sleep(400)
+                    }
+                }
+            }
+        )
+        root.addView(
+            button("UIA 截图自检（Sidecar 通道）") {
+                runAsync {
+                    val acc = com.google.android.accessibility.ext.acc.XpqAcc
+                    val sidecar = com.google.android.accessibility.ext.shell.XpqSidecar
+                    com.google.android.accessibility.ext.shell.XpqAdbShell.setPreferred(
+                        applicationContext, true
+                    )
+                    log("sidecar ready=${sidecar.isReady()} uid=${sidecar.sidecarUid}")
+                    acc.useUiAutomation()
+                    if (!acc.isConnected) {
+                        val ok = acc.connect { s -> Log.e("ScreenShotTest", "connect: $s") }
+                        val err = com.google.android.accessibility.ext.acc.UiAutomationDriver.lastError
+                        Log.e("ScreenShotTest", "UIA connect=$ok err=$err")
+                        log("UIA connect=$ok err=$err")
+                    }
+                    Log.e("ScreenShotTest", "mode=${acc.mode} connected=${acc.isConnected}")
+                    for (i in 1..2) {
+                        val start = android.os.SystemClock.elapsedRealtime()
+                        val r = acc.takeScreenshot()
+                        val cost = android.os.SystemClock.elapsedRealtime() - start
+                        if (r.isSuccess) {
+                            val bmp = r.bitmap!!
+                            val center = bmp.getPixel(bmp.width / 2, bmp.height / 2)
+                            val quarter = bmp.getPixel(bmp.width / 4, bmp.height / 4)
+                            val msg = "try#$i OK ${bmp.width}x${bmp.height} cost=${cost}ms " +
+                                    "center=0x${Integer.toHexString(center)} " +
+                                    "quarter=0x${Integer.toHexString(quarter)} config=${bmp.config}"
+                            Log.e("ScreenShotTest", "mode=${acc.mode} $msg")
+                            log("UIA截图#$i ✓ ${bmp.width}x${bmp.height} ${cost}ms center=0x${Integer.toHexString(center)}")
+                        } else {
+                            val msg = "try#$i FAIL code=${r.errorCode} err=${r.error} cost=${cost}ms"
+                            Log.e("ScreenShotTest", "mode=${acc.mode} $msg")
+                            log("UIA截图#$i ✗ code=${r.errorCode} ${r.error} (${cost}ms)")
+                        }
+                        if (i == 1) Thread.sleep(400)
+                    }
                 }
             }
         )

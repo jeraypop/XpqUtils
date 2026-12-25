@@ -238,4 +238,7 @@ class DisplayScopedDriver(
 
     override fun setOnAccessibilityEventListener(listener: ((AccessibilityEvent) -> Unit)?) =
         base.setOnAccessibilityEventListener(listener)
+
+    /** 截图委托回主驱动（虚拟屏专属截图不在本包装范围内）。 */
+    override fun takeScreenshot(): ScreenshotResult = base.takeScreenshot()
 }

@@ -3,10 +3,13 @@ package com.google.android.accessibility.ext.acc
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -16,6 +19,8 @@ import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine
 import com.google.android.accessibility.ext.utils.verificationcode.LoginConfig
 import com.google.android.accessibility.inputmethod.KeepAliveInputMethod
 import com.google.android.accessibility.selecttospeak.accessibilityService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
@@ -133,6 +138,81 @@ object A11yDriver : AccDriver {
 
     override fun setOnAccessibilityEventListener(listener: ((AccessibilityEvent) -> Unit)?) {
         // 无障碍通道由系统直接回调 SelectToSpeakServiceAbstract.onAccessibilityEvent，无需桥接
+    }
+
+    private val screenshotLock = Any()
+
+    /**
+     * 无障碍通道截图：调用系统公开的 `AccessibilityService.takeScreenshot`，
+     * 并由 system_server 侧捕获后回传 HardwareBuffer，这里转成 ARGB_8888 软件 Bitmap。
+     *
+     * 需要宿主无障碍服务配置声明 `android:canTakeScreenshot="true"`，否则系统返回错误码 2。
+     * 同步等待回调（最多 5 秒），串行执行，勿在主线程调用。
+     */
+    override fun takeScreenshot(): ScreenshotResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return ScreenshotResult.failure(
+                ScreenshotResult.ERROR_UNSUPPORTED, "截图仅支持 Android 11 及以上系统"
+            )
+        }
+        val service = svc() ?: return ScreenshotResult.failure(
+            ScreenshotResult.ERROR_NOT_CONNECTED, "无障碍服务未连接"
+        )
+        synchronized(screenshotLock) {
+            val latch = CountDownLatch(1)
+            var bitmap: Bitmap? = null
+            var errorCode = ScreenshotResult.ERROR_INTERNAL
+            var error: String? = "截图超时"
+            try {
+                service.takeScreenshot(
+                    Display.DEFAULT_DISPLAY,
+                    java.util.concurrent.Executor { it.run() },
+                    object : AccessibilityService.TakeScreenshotCallback {
+                        override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+                            val buffer = screenshot.hardwareBuffer
+                            try {
+                                val wrapped = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                val copy = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                wrapped?.recycle()
+                                if (copy != null) {
+                                    copy.setHasAlpha(false)
+                                    bitmap = copy
+                                    errorCode = 0
+                                    error = null
+                                } else {
+                                    errorCode = ScreenshotResult.ERROR_INTERNAL
+                                    error = "硬件位图转换失败"
+                                }
+                            } catch (t: Throwable) {
+                                errorCode = ScreenshotResult.ERROR_INTERNAL
+                                error = "截图转换异常：${t.javaClass.simpleName}: ${t.message}"
+                            } finally {
+                                runCatching { buffer.close() }
+                            }
+                            latch.countDown()
+                        }
+
+                        override fun onFailure(code: Int) {
+                            errorCode = code
+                            error = accessibilityScreenshotErrorMessage(code)
+                            latch.countDown()
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                Log.w("A11yDriver", "takeScreenshot 调用失败", t)
+                return ScreenshotResult.failure(
+                    ScreenshotResult.ERROR_INTERNAL,
+                    "截图调用异常：${t.javaClass.simpleName}: ${t.message}"
+                )
+            }
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                return ScreenshotResult.failure(ScreenshotResult.ERROR_TIMEOUT, "截图超时（5 秒）")
+            }
+            val bmp = bitmap
+            return if (bmp != null) ScreenshotResult.success(bmp)
+            else ScreenshotResult.failure(errorCode, error ?: "截图失败")
+        }
     }
 
     fun imeInput(node: AccessibilityNodeInfo?, str: String){

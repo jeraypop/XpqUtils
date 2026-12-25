@@ -3,6 +3,7 @@ package com.google.android.accessibility.ext.acc
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.os.Handler
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -84,6 +85,60 @@ interface AccDriver {
      * 无障碍通道由系统直接回调 SelectToSpeakServiceAbstract，此方法留空。
      */
     fun setOnAccessibilityEventListener(listener: ((AccessibilityEvent) -> Unit)?)
+
+    /**
+     * 截取当前屏幕（默认显示屏），返回统一结果。
+     *
+     * - 无障碍通道：`AccessibilityService.takeScreenshot`（需服务配置声明 `canTakeScreenshot="true"`）；
+     * - UiAutomation 通道：经系统侧 `IAccessibilityServiceConnection.takeScreenshot` 由 system_server 捕获。
+     *
+     * 无障碍通道受系统截图间隔限制（约 333ms，过快调用返回错误码 3）；
+     * UiAutomation 通道经 shell 侧窗口捕获，不受该间隔限制。
+     * 同步阻塞（内部等待回调，最多 5 秒），请勿在主线程调用。
+     */
+    fun takeScreenshot(): ScreenshotResult
+}
+
+/**
+ * 截图结果：成功时 [bitmap] 非空；失败时 [errorCode]/[error] 说明原因。
+ *
+ * 错误码：1~6 与 `AccessibilityService.ERROR_TAKE_SCREENSHOT_*` 对齐（由系统返回）；
+ * 负数为本库本地错误（见 companion）。
+ */
+class ScreenshotResult(
+    val bitmap: Bitmap?,
+    val errorCode: Int,
+    val error: String?
+) {
+    val isSuccess: Boolean get() = bitmap != null
+
+    companion object {
+        const val ERROR_NOT_CONNECTED = -1
+        const val ERROR_UNSUPPORTED = -2
+        const val ERROR_TIMEOUT = -3
+        const val ERROR_INTERNAL = -4
+
+        /** 系统返回：两次截图间隔过短（约需间隔 [MIN_INTERVAL_MS]）。 */
+        const val ERROR_INTERVAL_TIME_SHORT = 3
+
+        /** 系统限制的连续截图最小间隔（AccessibilityService 截图请求间隔，毫秒）。 */
+        const val MIN_INTERVAL_MS = 333L
+
+        fun success(bitmap: Bitmap): ScreenshotResult = ScreenshotResult(bitmap, 0, null)
+
+        fun failure(errorCode: Int, error: String): ScreenshotResult =
+            ScreenshotResult(null, errorCode, error)
+    }
+}
+
+internal fun accessibilityScreenshotErrorMessage(code: Int): String = when (code) {
+    1 -> "截图失败：内部错误"
+    2 -> "截图失败：无无障碍截图权限（服务配置需声明 canTakeScreenshot=\"true\"）"
+    3 -> "截图失败：间隔过短（系统限制约 333ms）"
+    4 -> "截图失败：无效的显示 ID"
+    5 -> "截图失败：无效的窗口 ID"
+    6 -> "截图失败：窗口包含安全内容（FLAG_SECURE）"
+    else -> "截图失败：未知错误($code)"
 }
 
 enum class EngineMode { ACCESSIBILITY_SERVICE, UIAUTOMATION }

@@ -102,6 +102,9 @@ class ProxyUiAutomationConnection(
     @Volatile
     private var usedBuiltin: Boolean = false
 
+    /** 注册时使用的 shell 通道是否内置 ADB（截图等同通道的 shell 操作应保持一致）。 */
+    internal val isUsingBuiltin: Boolean get() = usedBuiltin
+
     /** 注册时实际使用的 AccessibilityServiceInfo.flags（供 getRoot 诊断对比"发出" vs "系统回报"）。 */
     @Volatile
     var registeredFlags: Int = 0

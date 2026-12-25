@@ -2,12 +2,21 @@ package com.google.android.accessibility.uiautomation.engine
 
 import android.app.UiAutomation
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.hardware.HardwareBuffer
+import android.os.Build
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.google.android.accessibility.ext.acc.ScreenshotResult
+import com.google.android.accessibility.ext.shell.SidecarBinderWrapper
+import com.google.android.accessibility.ext.shell.XpqAdbShell
+import com.google.android.accessibility.ext.shell.XpqSidecar
 import com.google.android.accessibility.uiautomation.shizuku.AutomationShizuku
 import com.google.android.accessibility.uiautomation.shizuku.IAutomationUserService
 import com.google.android.accessibility.uiautomation.util.HiddenApi
@@ -25,12 +34,16 @@ import com.google.android.accessibility.ext.utils.safecheck.TrustedClickReporter
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.pow
 import kotlin.random.Random
 import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.ShizukuProvider
+import rikka.shizuku.SystemServiceHelper
 
 /**
  * 隐形自动化引擎（公开 API）。
@@ -676,6 +689,151 @@ object InvisibleAutomation {
     }
 
     fun clearAccessibilityEventListener() = setOnAccessibilityEventListener(null)
+
+    // ===================== 截图（UiAutomation 通道）=====================
+
+    private val screenshotLock = Any()
+
+    /**
+     * 截取当前屏幕（默认显示屏），返回统一结果（成功含 ARGB_8888 软件 Bitmap）。
+     *
+     * 实现说明：
+     * - 系统侧 `UiAutomationManager$UiAutomationService.takeScreenshot` 是空实现，
+     *   不能走 `IAccessibilityServiceConnection.takeScreenshot`；
+     * - 这里对齐 framework `UiAutomationConnection.takeScreenshot`：以注册时相同的 shell 身份
+     *   （内置 ADB 的 Sidecar 或 Shizuku）调用 `IWindowManager.captureDisplay(displayId, null, listener)`，
+     *   shell 具备 READ_FRAME_BUFFER，WMS/SurfaceFlinger 捕获后通过
+     *   `ScreenCapture.ScreenCaptureListener` 回传 `ScreenshotHardwareBuffer`；
+     * - 同步阻塞（最多等待 5 秒），串行执行，勿在主线程调用。
+     */
+    fun takeScreenshotResult(): ScreenshotResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return ScreenshotResult.failure(
+                ScreenshotResult.ERROR_UNSUPPORTED, "截图仅支持 Android 11 及以上系统"
+            )
+        }
+        if (mUiAutomation == null) {
+            return ScreenshotResult.failure(
+                ScreenshotResult.ERROR_NOT_CONNECTED, "UiAutomation 未连接"
+            )
+        }
+        synchronized(screenshotLock) {
+            val rawWindow = SystemServiceHelper.getSystemService("window")
+                ?: return ScreenshotResult.failure(
+                    ScreenshotResult.ERROR_INTERNAL, "取不到 window 系统服务"
+                )
+            val builtin = mProxyHelper?.isUsingBuiltin ?: XpqAdbShell.isPreferred()
+            val shellBinder: IBinder = if (builtin) {
+                if (!XpqSidecar.isReady()) {
+                    return ScreenshotResult.failure(
+                        ScreenshotResult.ERROR_NOT_CONNECTED,
+                        "内置 ADB 的 Sidecar 未就绪：${XpqSidecar.lastError ?: "未知原因"}"
+                    )
+                }
+                SidecarBinderWrapper(rawWindow)
+            } else {
+                ShizukuBinderWrapper(rawWindow)
+            }
+            val latch = CountDownLatch(1)
+            var bitmap: Bitmap? = null
+            var errorCode = ScreenshotResult.ERROR_INTERNAL
+            var error: String? = "截图超时"
+            val listener = try {
+                createCaptureListener { buffer, status ->
+                    try {
+                        if (status == 0 && buffer != null) {
+                            val hw = buffer.javaClass.getMethod("getHardwareBuffer")
+                                .invoke(buffer) as? HardwareBuffer
+                            val colorSpace = buffer.javaClass.getMethod("getColorSpace")
+                                .invoke(buffer) as? ColorSpace
+                            if (hw == null) {
+                                error = "截图结果缺少 HardwareBuffer"
+                            } else {
+                                try {
+                                    val wrapped = Bitmap.wrapHardwareBuffer(hw, colorSpace)
+                                    val copy = wrapped?.copy(Bitmap.Config.ARGB_8888, false)
+                                    wrapped?.recycle()
+                                    if (copy != null) {
+                                        copy.setHasAlpha(false)
+                                        bitmap = copy
+                                        errorCode = 0
+                                        error = null
+                                    } else {
+                                        error = "硬件位图转换失败"
+                                    }
+                                } finally {
+                                    runCatching { hw.close() }
+                                }
+                            }
+                        } else if (status != 0) {
+                            error = "屏幕捕获失败（status=$status）"
+                        } else {
+                            error = "屏幕捕获结果为空"
+                        }
+                    } catch (t: Throwable) {
+                        error = "解析截图结果异常：${t.javaClass.simpleName}: ${t.message}"
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+            } catch (t: Throwable) {
+                return ScreenshotResult.failure(
+                    ScreenshotResult.ERROR_INTERNAL,
+                    "构造 ScreenCaptureListener 失败：${t.javaClass.simpleName}: ${t.message}"
+                )
+            }
+            try {
+                HiddenApi.ensure()
+                val stubClass = Class.forName("android.view.IWindowManager\$Stub")
+                val wm = stubClass.getMethod("asInterface", IBinder::class.java)
+                    .invoke(null, shellBinder)
+                val capture = wm.javaClass.methods.firstOrNull {
+                    it.name == "captureDisplay" && it.parameterCount == 3 &&
+                            it.parameterTypes[0] == Int::class.javaPrimitiveType
+                } ?: return ScreenshotResult.failure(
+                    ScreenshotResult.ERROR_INTERNAL,
+                    "IWindowManager 没有 captureDisplay 方法"
+                )
+                capture.invoke(wm, Display.DEFAULT_DISPLAY, null, listener)
+            } catch (t: Throwable) {
+                var root: Throwable = t
+                if (root is java.lang.reflect.InvocationTargetException && root.cause != null) {
+                    root = root.cause!!
+                }
+                Log.w(TAG, "takeScreenshot 调用失败", root)
+                return ScreenshotResult.failure(
+                    ScreenshotResult.ERROR_INTERNAL,
+                    "调用窗口截屏接口失败：${root.javaClass.simpleName}: ${root.message}"
+                )
+            }
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                return ScreenshotResult.failure(ScreenshotResult.ERROR_TIMEOUT, "截图超时（5 秒）")
+            }
+            val bmp = bitmap
+            return if (bmp != null) ScreenshotResult.success(bmp)
+            else ScreenshotResult.failure(errorCode, error ?: "截图失败")
+        }
+    }
+
+    /**
+     * 反射构造隐藏类 `android.window.ScreenCapture.ScreenCaptureListener`，
+     * 其入参是 `java.util.function.ObjIntConsumer<ScreenshotHardwareBuffer>`，
+     * 用动态代理接收 `(buffer, status)` 回调。
+     */
+    private fun createCaptureListener(onCapture: (Any?, Int) -> Unit): Any {
+        val listenerClass = Class.forName("android.window.ScreenCapture\$ScreenCaptureListener")
+        val consumerClass = Class.forName("java.util.function.ObjIntConsumer")
+        val consumer = Proxy.newProxyInstance(
+            consumerClass.classLoader,
+            arrayOf(consumerClass)
+        ) { _, method, args ->
+            if (method.name == "accept" && args != null && args.size == 2) {
+                onCapture(args[0], (args[1] as? Int) ?: -1)
+            }
+            null
+        }
+        return listenerClass.getConstructor(consumerClass).newInstance(consumer)
+    }
 
     /**
      * 注入一段手势（按下→移动序列→抬起）。

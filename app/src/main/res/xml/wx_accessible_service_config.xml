@@ -7,6 +7,7 @@
     android:accessibilityFlags="flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows|flagDefault"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/app_name"
     android:notificationTimeout="100"
     android:settingsActivity=".MainActivity" />

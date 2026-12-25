@@ -776,6 +776,20 @@ object XpqAcc {
         driver.setOnAccessibilityEventListener(listener)
 
     /**
+     * 截取当前屏幕，返回统一结果（成功含 ARGB_8888 软件 Bitmap；失败含错误码与原因）。
+     *
+     * 双通道均支持：
+     * - 无障碍通道：`AccessibilityService.takeScreenshot`（宿主服务配置需声明 `canTakeScreenshot="true"`）；
+     * - UiAutomation 通道：由 system_server 侧 `IAccessibilityServiceConnection.takeScreenshot` 捕获。
+     *
+     * 无障碍通道受系统截图间隔限制（约 333ms，过快调用返回错误码 3 = 间隔过短）；
+     * UiAutomation 通道经 shell 侧窗口捕获，不受该间隔限制。
+     * 同步阻塞（最多等待 5 秒），请勿在主线程调用。
+     */
+    @JvmStatic
+    fun takeScreenshot(): ScreenshotResult = driver.takeScreenshot()
+
+    /**
      * 返回当前可用的 service 实例，**真实无障碍服务优先，与当前通道无关**：
      * - 真实无障碍服务已被系统绑定（`SelectToSpeakServiceAbstract.instance != null`，含
      *   「无障碍 + UiAutomation 双活」）→ 返回该真实实例（有 context / serviceInfo，final 动作可用）；
