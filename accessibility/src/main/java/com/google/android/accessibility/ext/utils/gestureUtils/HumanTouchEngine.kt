@@ -29,12 +29,17 @@ object HumanTouchEngine {
     // 配置定义
     // =========================================================================
 
+    /** 全局最大点击偏移（px）；<=0 表示不偏移，单次配置只能在此基础上更严格 */
+    @JvmStatic
+    var globalMaxClickOffsetPx: Double = 2.0
+
     /** 点击配置 */
     data class ClickConfig(
         val posStdPx: Double = 3.0,          // 落点高斯抖动标准差 (2~4px 最佳)
         val pressMeanMs: Double = 95.0,      // 按压时长期望值 (ms)
         val pressStdMs: Double = 15.0,       // 按压时长标准差 (ms)
         val microMoves: IntRange = 1..4,     // 按压停留期间的微观微移次数
+        val maxOffsetPx: Double = 0.0,       // 单次最大偏移（<=0 使用全局上限）
     )
 
     /** 滑动/拖拽配置 */
@@ -56,6 +61,7 @@ object HumanTouchEngine {
         val pressMeanMs: Double = 700.0,     // 长按时长期望值 (ms)，须 > 500
         val pressStdMs: Double = 60.0,       // 长按时长标准差 (ms)
         val microMoves: IntRange = 0..2,     // 按住期间的微观微移次数（长按不宜多动）
+        val maxOffsetPx: Double = 0.0,       // 单次最大偏移（<=0 使用全局上限）
     )
 
     // =========================================================================
@@ -119,9 +125,7 @@ object HumanTouchEngine {
         config: ClickConfig = ClickConfig(),
         onDone: ((Boolean) -> Unit)? = null
     ): Boolean {
-        val randomCx = addRandomDecimal(cx)
-        val randomCy = addRandomDecimal(cy)
-        return dispatchAsync({ buildClickGesture(PointF(randomCx, randomCy), config) }, onDone)
+        return dispatchAsync({ buildClickGesture(PointF(cx, cy), config) }, onDone)
     }
 
     /**
@@ -130,9 +134,7 @@ object HumanTouchEngine {
      */
     @RequiresApi(Build.VERSION_CODES.N)
     suspend fun clickAsync(cx: Float, cy: Float, config: ClickConfig = ClickConfig()): Boolean {
-        val randomCx = addRandomDecimal(cx)
-        val randomCy = addRandomDecimal(cy)
-        val gesture = buildClickGesture(PointF(randomCx, randomCy), config)
+        val gesture = buildClickGesture(PointF(cx, cy), config)
         return performGesture(gesture)
     }
 
@@ -153,9 +155,7 @@ object HumanTouchEngine {
         config: LongClickConfig = LongClickConfig(),
         onDone: ((Boolean) -> Unit)? = null
     ): Boolean {
-        val randomCx = addRandomDecimal(cx)
-        val randomCy = addRandomDecimal(cy)
-        return dispatchAsync({ buildLongClickGesture(PointF(randomCx, randomCy), config) }, onDone)
+        return dispatchAsync({ buildLongClickGesture(PointF(cx, cy), config) }, onDone)
     }
 
     /**
@@ -168,9 +168,7 @@ object HumanTouchEngine {
         cy: Float,
         config: LongClickConfig = LongClickConfig()
     ): Boolean {
-        val randomCx = addRandomDecimal(cx)
-        val randomCy = addRandomDecimal(cy)
-        val gesture = buildLongClickGesture(PointF(randomCx, randomCy), config)
+        val gesture = buildLongClickGesture(PointF(cx, cy), config)
         return performGesture(gesture)
     }
 
@@ -212,30 +210,58 @@ object HumanTouchEngine {
     // 手势构建算法逻辑
     // =========================================================================
 
+    /** 计算本次生效的最大偏移：全局为硬上限，单次配置只能更小 */
+    private fun effectiveMaxOffset(perCall: Double): Double {
+        val global = globalMaxClickOffsetPx
+        if (global <= 0.0) return 0.0
+        return if (perCall <= 0.0) global else minOf(global, perCall)
+    }
+
+    /** 将落点限制在目标点为圆心、maxOffset 为半径的范围内；maxOffset<=0 时返回目标点 */
+    private fun clampToMaxOffset(target: PointF, rawX: Float, rawY: Float, maxOffset: Double): PointF {
+        if (maxOffset <= 0.0) {
+            return PointF(target.x.coerceAtLeast(1f), target.y.coerceAtLeast(1f))
+        }
+        var dx = rawX - target.x
+        var dy = rawY - target.y
+        val dist = sqrt(dx * dx + dy * dy)
+        if (dist > maxOffset && dist > 0f) {
+            val scale = (maxOffset / dist).toFloat()
+            dx *= scale
+            dy *= scale
+        }
+        return PointF((target.x + dx).coerceAtLeast(1f), (target.y + dy).coerceAtLeast(1f))
+    }
+
     /** 构建点击 Path 与 GestureDescription */
     @RequiresApi(Build.VERSION_CODES.N)
     fun buildClickGesture(target: PointF, config: ClickConfig = ClickConfig()): GestureDescription {
-        var currX = (target.x + gaussian(0.0, config.posStdPx)).toFloat().coerceAtLeast(1f)
-        var currY = (target.y + gaussian(0.0, config.posStdPx)).toFloat().coerceAtLeast(1f)
-        var finalX = currX
-        var finalY = currY
-        Log.e("调用栈", "buildClickGesture =原始：(${target.x}, ${target.y})，高斯后： (${currX}, ${currY})")
+        val maxOffset = effectiveMaxOffset(config.maxOffsetPx)
+        val curr = clampToMaxOffset(
+            target,
+            (target.x + gaussian(0.0, config.posStdPx)).toFloat(),
+            (target.y + gaussian(0.0, config.posStdPx)).toFloat(),
+            maxOffset
+        )
+        var finalPoint = curr
+        Log.e("调用栈", "buildClickGesture =原始：(${target.x}, ${target.y})，偏移后： (${curr.x}, ${curr.y})，最大偏移：${maxOffset}")
         val path = Path().apply {
-            moveTo(currX, currY)
+            moveTo(curr.x, curr.y)
             repeat(config.microMoves.random()) {
-                if (randomHit()){
-                    finalX = currX
-                    finalY = currY
-                }else{
-                    finalX = (currX + gaussian(0.0, 0.5)).toFloat().coerceAtLeast(0f)
-                    finalY = (currY + gaussian(0.0, 0.5)).toFloat().coerceAtLeast(0f)
+                val raw = if (randomHit()) {
+                    curr
+                } else {
+                    PointF(
+                        curr.x + gaussian(0.0, 0.5).toFloat(),
+                        curr.y + gaussian(0.0, 0.5).toFloat()
+                    )
                 }
-
-                lineTo(finalX, finalY)
+                finalPoint = clampToMaxOffset(target, raw.x, raw.y, maxOffset)
+                lineTo(finalPoint.x, finalPoint.y)
             }
         }
-        // 统一显示点击指示器：用高斯偏移 + 微移后的最终落点，保证与实际点击位置一致
-        KeyguardUnLock.showClickIndicator(x = finalX.toInt(), y = finalY.toInt())
+        // 统一显示点击指示器：用限制后的最终落点，保证与实际点击位置一致
+        KeyguardUnLock.showClickIndicator(x = finalPoint.x.toInt(), y = finalPoint.y.toInt())
         val duration = gaussian(config.pressMeanMs, config.pressStdMs).toLong().coerceIn(50L, 200L)
         return GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, duration)).build()
     }
@@ -247,25 +273,31 @@ object HumanTouchEngine {
      */
     @RequiresApi(Build.VERSION_CODES.N)
     fun buildLongClickGesture(target: PointF, config: LongClickConfig = LongClickConfig()): GestureDescription {
-        var currX = (target.x + gaussian(0.0, config.posStdPx)).toFloat().coerceAtLeast(1f)
-        var currY = (target.y + gaussian(0.0, config.posStdPx)).toFloat().coerceAtLeast(1f)
-        var finalX = currX
-        var finalY = currY
+        val maxOffset = effectiveMaxOffset(config.maxOffsetPx)
+        val curr = clampToMaxOffset(
+            target,
+            (target.x + gaussian(0.0, config.posStdPx)).toFloat(),
+            (target.y + gaussian(0.0, config.posStdPx)).toFloat(),
+            maxOffset
+        )
+        var finalPoint = curr
         val path = Path().apply {
-            moveTo(currX, currY)
+            moveTo(curr.x, curr.y)
             repeat(config.microMoves.random()) {
-                if (randomHit()) {
-                    finalX = currX
-                    finalY = currY
+                val raw = if (randomHit()) {
+                    curr
                 } else {
-                    finalX = (currX + gaussian(0.0, 0.5)).toFloat().coerceAtLeast(0f)
-                    finalY = (currY + gaussian(0.0, 0.5)).toFloat().coerceAtLeast(0f)
+                    PointF(
+                        curr.x + gaussian(0.0, 0.5).toFloat(),
+                        curr.y + gaussian(0.0, 0.5).toFloat()
+                    )
                 }
-                lineTo(finalX, finalY)
+                finalPoint = clampToMaxOffset(target, raw.x, raw.y, maxOffset)
+                lineTo(finalPoint.x, finalPoint.y)
             }
         }
-        // 统一显示点击指示器：用最终落点，保证与实际按压位置一致
-        KeyguardUnLock.showClickIndicator(x = finalX.toInt(), y = finalY.toInt())
+        // 统一显示点击指示器：用限制后的最终落点，保证与实际按压位置一致
+        KeyguardUnLock.showClickIndicator(x = finalPoint.x.toInt(), y = finalPoint.y.toInt())
         val duration = gaussian(config.pressMeanMs, config.pressStdMs).toLong().coerceIn(550L, 3000L)
         return GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, duration)).build()
     }

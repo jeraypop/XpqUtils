@@ -7,6 +7,7 @@ import android.os.Build
 import com.google.android.accessibility.ext.acc.XpqAcc
 import com.google.android.accessibility.ext.utils.KeyguardUnLock.sendLog
 import com.google.android.accessibility.ext.utils.KeyguardUnLock.showClickIndicator
+import com.google.android.accessibility.ext.utils.gestureUtils.HumanTouchEngine
 import com.google.android.accessibility.selecttospeak.accessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +48,9 @@ object StableGestureClicker {
         scope.launch {
             mutex.withLock {
                 try {
-                    dispatch(service, x, y, duration)
+                    val finalPos = dispatch(service, x, y, duration)
                     delay(120) // 给系统一点喘息时间（非常重要）
-                    showClickIndicator(service, x, y)
+                    showClickIndicator(service, finalPos.first, finalPos.second)
                 } catch (_: Throwable) {
                 }
             }
@@ -64,13 +65,21 @@ object StableGestureClicker {
         y: Int,
         duration: Long,
         offset: Int = 5 // 最大偏移像素（±offset）
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+    ): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return x to y
 
-        // 生成随机偏移
-        val dx = (-offset..offset).random()
-        val dy = (-offset..offset).random()
-        sendLog("点击位置偏移: ($x, $y, $duration)")
+        // 受 HumanTouchEngine 全局最大偏移约束，单次 offset 只能更小
+        val globalMax = HumanTouchEngine.globalMaxClickOffsetPx.toInt().coerceAtLeast(0)
+        val maxOffset = minOf(offset, globalMax)
+        var dx = 0
+        var dy = 0
+        if (maxOffset > 0) {
+            // 在半径 maxOffset 的圆内取随机偏移
+            dx = (-maxOffset..maxOffset).random()
+            val maxDy = kotlin.math.sqrt((maxOffset * maxOffset - dx * dx).toDouble()).toInt().coerceAtLeast(0)
+            dy = (-maxDy..maxDy).random()
+        }
+        sendLog("点击位置偏移: ($x, $y, $duration) 最大偏移=$maxOffset")
         val finalX = (x + dx).coerceAtLeast(0)
         val finalY = (y + dy).coerceAtLeast(0)
 
@@ -92,6 +101,7 @@ object StableGestureClicker {
             XpqAcc.dispatchGesture(gesture, null, null)
         } catch (_: Throwable) {
         }
+        return finalX to finalY
     }
 
 
